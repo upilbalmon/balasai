@@ -17,54 +17,111 @@ class SecureKeyStore(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     val isHardwareBackedAvailable: Boolean
-        get() = runCatching { getOrCreateSecretKey() != null }.getOrDefault(false)
+        get() = runCatching { getOrCreateSecretKey(KEY_ALIAS) != null }.getOrDefault(false)
 
     fun saveApiKey(apiKey: String) {
-        val trimmed = apiKey.trim()
+        saveSecret(
+            rawValue = apiKey,
+            alias = KEY_ALIAS,
+            cipherKey = KEY_API_CIPHERTEXT,
+            fallbackKey = KEY_API_FALLBACK,
+            encryptedFlagKey = KEY_IS_ENCRYPTED
+        )
+    }
+
+    fun getApiKey(): String = getSecret(
+        alias = KEY_ALIAS,
+        cipherKey = KEY_API_CIPHERTEXT,
+        fallbackKey = KEY_API_FALLBACK,
+        encryptedFlagKey = KEY_IS_ENCRYPTED
+    )
+
+    fun clearApiKey() {
+        clearSecret(KEY_API_CIPHERTEXT, KEY_API_FALLBACK, KEY_IS_ENCRYPTED)
+    }
+
+    fun saveGitHubToken(token: String) {
+        saveSecret(
+            rawValue = token,
+            alias = KEY_GITHUB_TOKEN_ALIAS,
+            cipherKey = KEY_GITHUB_CIPHERTEXT,
+            fallbackKey = KEY_GITHUB_FALLBACK,
+            encryptedFlagKey = KEY_GITHUB_IS_ENCRYPTED
+        )
+    }
+
+    fun getGitHubToken(): String = getSecret(
+        alias = KEY_GITHUB_TOKEN_ALIAS,
+        cipherKey = KEY_GITHUB_CIPHERTEXT,
+        fallbackKey = KEY_GITHUB_FALLBACK,
+        encryptedFlagKey = KEY_GITHUB_IS_ENCRYPTED
+    )
+
+    fun clearGitHubToken() {
+        clearSecret(KEY_GITHUB_CIPHERTEXT, KEY_GITHUB_FALLBACK, KEY_GITHUB_IS_ENCRYPTED)
+    }
+
+    private fun saveSecret(
+        rawValue: String,
+        alias: String,
+        cipherKey: String,
+        fallbackKey: String,
+        encryptedFlagKey: String
+    ) {
+        val trimmed = rawValue.trim()
         if (trimmed.isEmpty()) {
-            clearApiKey()
+            clearSecret(cipherKey, fallbackKey, encryptedFlagKey)
             return
         }
-        val encrypted = encryptWithKeystore(trimmed)
+        val encrypted = encryptWithKeystore(alias, trimmed)
         if (encrypted != null) {
             prefs.edit()
-                .putString(KEY_API_CIPHERTEXT, encrypted)
-                .remove(KEY_API_FALLBACK)
-                .putBoolean(KEY_IS_ENCRYPTED, true)
+                .putString(cipherKey, encrypted)
+                .remove(fallbackKey)
+                .putBoolean(encryptedFlagKey, true)
                 .apply()
         } else {
             // Fallback only for headless JVM/Robolectric tests without AndroidKeyStore
             prefs.edit()
-                .putString(KEY_API_FALLBACK, Base64.encodeToString(trimmed.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
-                .remove(KEY_API_CIPHERTEXT)
-                .putBoolean(KEY_IS_ENCRYPTED, false)
+                .putString(fallbackKey, Base64.encodeToString(trimmed.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+                .remove(cipherKey)
+                .putBoolean(encryptedFlagKey, false)
                 .apply()
         }
     }
 
-    fun getApiKey(): String {
-        val isEncrypted = prefs.getBoolean(KEY_IS_ENCRYPTED, true)
+    private fun getSecret(
+        alias: String,
+        cipherKey: String,
+        fallbackKey: String,
+        encryptedFlagKey: String
+    ): String {
+        val isEncrypted = prefs.getBoolean(encryptedFlagKey, true)
         if (isEncrypted) {
-            val encoded = prefs.getString(KEY_API_CIPHERTEXT, null) ?: return ""
-            return decryptWithKeystore(encoded).orEmpty()
+            val encoded = prefs.getString(cipherKey, null) ?: return ""
+            return decryptWithKeystore(alias, encoded).orEmpty()
         }
-        val fallback = prefs.getString(KEY_API_FALLBACK, null) ?: return ""
+        val fallback = prefs.getString(fallbackKey, null) ?: return ""
         return runCatching {
             String(Base64.decode(fallback, Base64.NO_WRAP), Charsets.UTF_8)
         }.getOrDefault("")
     }
 
-    fun clearApiKey() {
+    private fun clearSecret(
+        cipherKey: String,
+        fallbackKey: String,
+        encryptedFlagKey: String
+    ) {
         prefs.edit()
-            .remove(KEY_API_CIPHERTEXT)
-            .remove(KEY_API_FALLBACK)
-            .remove(KEY_IS_ENCRYPTED)
+            .remove(cipherKey)
+            .remove(fallbackKey)
+            .remove(encryptedFlagKey)
             .apply()
     }
 
-    private fun getOrCreateSecretKey(): SecretKey? {
+    private fun getOrCreateSecretKey(alias: String): SecretKey? {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        val existing = keyStore.getKey(alias, null) as? SecretKey
         if (existing != null) return existing
 
         val keyGenerator = KeyGenerator.getInstance(
@@ -72,7 +129,7 @@ class SecureKeyStore(context: Context) {
             ANDROID_KEYSTORE
         )
         val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -83,8 +140,8 @@ class SecureKeyStore(context: Context) {
         return keyGenerator.generateKey()
     }
 
-    private fun encryptWithKeystore(plainText: String): String? = runCatching {
-        val key = getOrCreateSecretKey() ?: return@runCatching null
+    private fun encryptWithKeystore(alias: String, plainText: String): String? = runCatching {
+        val key = getOrCreateSecretKey(alias) ?: return@runCatching null
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
@@ -96,8 +153,8 @@ class SecureKeyStore(context: Context) {
         Base64.encodeToString(combined, Base64.NO_WRAP)
     }.getOrNull()
 
-    private fun decryptWithKeystore(encoded: String): String? = runCatching {
-        val key = getOrCreateSecretKey() ?: return@runCatching null
+    private fun decryptWithKeystore(alias: String, encoded: String): String? = runCatching {
+        val key = getOrCreateSecretKey(alias) ?: return@runCatching null
         val combined = Base64.decode(encoded, Base64.NO_WRAP)
         val ivSize = combined[0].toInt() and 0xFF
         val iv = combined.copyOfRange(1, 1 + ivSize)
@@ -111,9 +168,13 @@ class SecureKeyStore(context: Context) {
         const val PREFS_NAME = "balasai_secure_prefs"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "balasai_api_key_master"
+        private const val KEY_GITHUB_TOKEN_ALIAS = "balasai_github_token_master"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_API_CIPHERTEXT = "enc_api_key"
         private const val KEY_API_FALLBACK = "enc_api_key_fb"
         private const val KEY_IS_ENCRYPTED = "is_keystore_encrypted"
+        private const val KEY_GITHUB_CIPHERTEXT = "enc_github_token"
+        private const val KEY_GITHUB_FALLBACK = "enc_github_token_fb"
+        private const val KEY_GITHUB_IS_ENCRYPTED = "is_github_token_encrypted"
     }
 }

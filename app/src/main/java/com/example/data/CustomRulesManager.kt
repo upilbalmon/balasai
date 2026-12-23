@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.model.AppSettings
+import com.example.model.GitHubSelectedContext
 import com.example.model.ReplyLength
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -154,8 +155,11 @@ object CustomRulesManager {
      * deterministic priority hierarchy:
      *   1. Custom rules imported from .md/.txt file (when enabled & non-empty)
      *   2. Custom rules entered manually as free text
-     *   3. Main System Prompt
-     *   4. Reply length / WhatsApp formatting rules
+     *   3. GitHub rules/ (when enabled & non-empty)
+     *   4. Main System Prompt
+     *   5. Relevant GitHub skills/ (when matched)
+     *   6. Relevant GitHub knowledge/ (when matched)
+     *   7. Reply length / WhatsApp formatting rules
      */
     fun composeSystemPrompt(
         systemPrompt: String,
@@ -163,7 +167,8 @@ object CustomRulesManager {
         customRulesFileContent: String,
         customRulesFileName: String,
         customRulesFileEnabled: Boolean,
-        replyLength: ReplyLength
+        replyLength: ReplyLength,
+        githubContext: GitHubSelectedContext? = null
     ): String {
         val sections = mutableListOf<String>()
         var priority = 1
@@ -185,9 +190,27 @@ object CustomRulesManager {
             )
         }
 
+        if (githubContext != null && githubContext.rulesContent.isNotBlank()) {
+            sections.add(
+                "[PRIORITAS ${priority++} - ATURAN GITHUB (rules/)]\n${githubContext.rulesContent.trim()}"
+            )
+        }
+
         sections.add(
             "[PRIORITAS ${priority++} - SYSTEM PROMPT UTAMA]\n${systemPrompt.trim()}"
         )
+
+        if (githubContext != null && githubContext.skillsContent.isNotBlank()) {
+            sections.add(
+                "[PRIORITAS ${priority++} - SKILL RELEVAN (skills/)]\n${githubContext.skillsContent.trim()}"
+            )
+        }
+
+        if (githubContext != null && githubContext.knowledgeContent.isNotBlank()) {
+            sections.add(
+                "[PRIORITAS ${priority++} - KNOWLEDGE RELEVAN (knowledge/)]\n${githubContext.knowledgeContent.trim()}"
+            )
+        }
 
         sections.add(
             "[PRIORITAS $priority - FORMAT BALASAN WHATSAPP]\n${replyLength.promptHint} Kembalikan hanya teks balasan siap kirim tanpa tanda kutip pembuka/penutup."
@@ -196,13 +219,17 @@ object CustomRulesManager {
         return sections.joinToString("\n\n")
     }
 
-    fun composeFromSettings(settings: AppSettings): String = composeSystemPrompt(
+    fun composeFromSettings(
+        settings: AppSettings,
+        githubContext: GitHubSelectedContext? = null
+    ): String = composeSystemPrompt(
         systemPrompt = settings.systemPrompt,
         customRulesText = settings.customRulesText,
         customRulesFileContent = settings.customRulesFileContent,
         customRulesFileName = settings.customRulesFileName,
         customRulesFileEnabled = settings.customRulesFileEnabled,
-        replyLength = settings.replyLength
+        replyLength = settings.replyLength,
+        githubContext = githubContext
     )
 
     private fun queryDisplayName(context: Context, uri: Uri): String? {

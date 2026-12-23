@@ -12,9 +12,12 @@ import com.example.data.AiApiClient
 import com.example.data.AppDatabase
 import com.example.data.AppPreferencesRepository
 import com.example.data.CustomRulesManager
+import com.example.data.GitHubSourceRepository
+import com.example.data.PromptContextSelector
 import com.example.data.ReplyLogEntity
 import com.example.data.ReplyLogRepository
 import com.example.data.SecureKeyStore
+import com.example.model.AppSettings
 import com.example.model.LogStatus
 import com.example.service.AutoReplyForegroundService
 import com.example.service.DiagnosticStage
@@ -37,9 +40,35 @@ class AppContainer(context: Context) {
     val preferencesRepository = AppPreferencesRepository(appContext, secureKeyStore)
     private val database = AppDatabase.getInstance(appContext)
     val replyLogRepository = ReplyLogRepository(database.replyLogDao())
+    val gitHubSourceRepository = GitHubSourceRepository(appContext)
     val aiApiClient = AiApiClient()
     val filterEngine = MessageFilterEngine()
     val diagnosticsTracker = ListenerDiagnosticsTracker()
+
+    /**
+     * Menyusun system prompt akhir menggunakan data GitHub lokal (offline) bila diaktifkan.
+     */
+    fun buildComposedPrompt(settings: AppSettings, incomingMessage: String): String {
+        if (!settings.githubSourceEnabled) {
+            return CustomRulesManager.composeFromSettings(settings)
+        }
+        val manifest = gitHubSourceRepository.loadManifest()
+        val documents = gitHubSourceRepository.loadDocuments(manifest)
+        val enabledPaths = if (settings.githubHasSyncedOnce) {
+            settings.githubSelectedPaths
+        } else {
+            emptySet()
+        }
+        val selected = PromptContextSelector.selectContext(
+            incomingMessage = incomingMessage,
+            documents = documents,
+            enabledPaths = enabledPaths
+        )
+        return CustomRulesManager.composeFromSettings(
+            settings = settings,
+            githubContext = if (selected.hasAnyContent) selected else null
+        )
+    }
 
     /**
      * Application-scoped scheduler so pending per-sender delay timers survive
@@ -113,7 +142,7 @@ class AppContainer(context: Context) {
             return
         }
 
-        val composedPrompt = CustomRulesManager.composeFromSettings(settings)
+        val composedPrompt = buildComposedPrompt(settings, task.mergedMessage)
         val result = aiApiClient.generateReply(
             rawApiKey = settings.apiKey,
             provider = settings.detectedProvider,

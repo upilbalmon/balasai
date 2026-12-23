@@ -264,6 +264,19 @@ class ReplyQueueScheduler<T>(
         }
     }
 
+    /** Kirim segera semua antrean yang waktunya sudah lewat (dipanggil dari alarm). */
+    fun dispatchDue() {
+        synchronized(lock) {
+            val now = clock()
+            activeEntries.values.filter { it.scheduledAtMs <= now }.forEach { entry ->
+                entry.timerJob?.cancel()
+                val key = entry.senderKey
+                val token = entry.token
+                entry.timerJob = scope.launch { runTimerAndDispatch(key, token) }
+            }
+        }
+    }
+
     private suspend fun runTimerAndDispatch(senderKey: String, expectedToken: Long) {
         try {
             // Strict remaining-time loop prevents premature firing caused by timer jitter or stale wakeups

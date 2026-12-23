@@ -195,6 +195,9 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
             }
 
             is EnqueueResult.Scheduled -> {
+                ReplyAlarmReceiver.schedule(
+                    applicationContext, enqueueResult.senderKey, enqueueResult.scheduledAtMs
+                )
                 diag.record(
                     DiagnosticStage.QUEUED,
                     if (enqueueResult.wasReset) {

@@ -11,6 +11,9 @@ import com.example.data.ReplyLogEntity
 import com.example.model.AiModelOption
 import com.example.model.AiProvider
 import com.example.model.AppSettings
+import com.example.model.GitHubSourceCategory
+import com.example.model.GitHubSourceManifest
+import com.example.model.GitHubSyncUiState
 import com.example.model.LogStatus
 import com.example.model.ReplyLength
 import com.example.service.AutoReplyForegroundService
@@ -69,6 +72,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefsRepo = container.preferencesRepository
     private val logRepo = container.replyLogRepository
     private val aiClient = container.aiApiClient
+    private val gitHubRepo = container.gitHubSourceRepository
 
     val settings: StateFlow<AppSettings> = prefsRepo.settings
     val isKeystoreEncrypted: Boolean = prefsRepo.isKeystoreEncrypted
@@ -127,6 +131,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _rulesError = MutableStateFlow<String?>(null)
     val rulesError: StateFlow<String?> = _rulesError.asStateFlow()
+
+    private val _githubManifest = MutableStateFlow<GitHubSourceManifest?>(gitHubRepo.loadManifest())
+    val githubManifest: StateFlow<GitHubSourceManifest?> = _githubManifest.asStateFlow()
+
+    private val _githubSyncState = MutableStateFlow(GitHubSyncUiState())
+    val githubSyncState: StateFlow<GitHubSyncUiState> = _githubSyncState.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -312,6 +322,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = "File aturan kustom dihapus."
     }
 
+    fun setGitHubSourceEnabled(enabled: Boolean) {
+        prefsRepo.setGitHubSourceEnabled(enabled)
+    }
+
+    fun setGitHubAutoIncludeNewFiles(enabled: Boolean) {
+        prefsRepo.setGitHubAutoIncludeNewFiles(enabled)
+    }
+
+    fun saveGitHubConfig(repoUrl: String, branch: String, token: String) {
+        prefsRepo.saveGitHubConfig(repoUrl, branch, token)
+    }
+
+    fun dismissGitHubMessages() {
+        _githubSyncState.value = _githubSyncState.value.copy(
+            errorMessage = null,
+            warningMessage = null,
+            infoMessage = null
+        )
+    }
+
+    fun syncGitHubSource(repoUrl: String, branch: String, token: String) {
+        val cleanUrl = repoUrl.trim()
+        val cleanBranch = branch.trim()
+        val cleanToken = token.trim()
+        prefsRepo.saveGitHubConfig(cleanUrl, cleanBranch, cleanToken)
+
+        val currentSettings = settings.value
+        val previousManifest = _githubManifest.value
+
+        viewModelScope.launch {
+            _githubSyncState.value = GitHubSyncUiState(isSyncing = true)
+            val result = gitHubRepo.sync(
+                rawRepoUrl = cleanUrl,
+                rawBranch = cleanBranch,
+                rawToken = cleanToken,
+                previousManifest = previousManifest,
+                previousSelectedPaths = currentSettings.githubSelectedPaths,
+                hasSyncedOnce = currentSettings.githubHasSyncedOnce && previousManifest != null,
+                autoIncludeNewFiles = currentSettings.githubAutoIncludeNewFiles
+            )
+            result.onSuccess { syncRes ->
+                _githubManifest.value = syncRes.manifest
+                prefsRepo.saveGitHubSyncState(syncRes.mergedSelectedPaths, hasSyncedOnce = true)
+                val warningText = syncRes.manifest.truncatedWarnings
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString("\n")
+                val info = "Sinkron selesai: ${syncRes.manifest.rulesCount} rules, ${syncRes.manifest.skillsCount} skills, ${syncRes.manifest.knowledgeCount} knowledge."
+                _githubSyncState.value = GitHubSyncUiState(
+                    isSyncing = false,
+                    warningMessage = warningText,
+                    infoMessage = info
+                )
+                _toastMessage.value = info
+            }.onFailure { err ->
+                val safeMsg = err.message ?: "Gagal menyinkronkan repositori GitHub."
+                _githubSyncState.value = GitHubSyncUiState(
+                    isSyncing = false,
+                    errorMessage = safeMsg
+                )
+            }
+        }
+    }
+
+    fun toggleGitHubFileSelection(path: String, selected: Boolean) {
+        val updated = settings.value.githubSelectedPaths.toMutableSet()
+        if (selected) updated.add(path) else updated.remove(path)
+        prefsRepo.setGitHubSelectedPaths(updated)
+    }
+
+    fun selectAllGitHubCategory(category: GitHubSourceCategory, selected: Boolean) {
+        val manifest = _githubManifest.value ?: return
+        val categoryPaths = manifest.filesFor(category).map { it.path }.toSet()
+        val updated = settings.value.githubSelectedPaths.toMutableSet()
+        if (selected) updated.addAll(categoryPaths) else updated.removeAll(categoryPaths)
+        prefsRepo.setGitHubSelectedPaths(updated)
+    }
+
+    fun clearGitHubLocalData() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                gitHubRepo.clearLocalData()
+            }
+            _githubManifest.value = null
+            prefsRepo.clearGitHubLocalState()
+            _githubSyncState.value = GitHubSyncUiState(
+                infoMessage = "Data lokal GitHub berhasil dihapus."
+            )
+            _toastMessage.value = "Data lokal GitHub berhasil dihapus."
+        }
+    }
+
     fun setWaPersonalEnabled(enabled: Boolean) = prefsRepo.setWaPersonalEnabled(enabled)
     fun setWaBusinessEnabled(enabled: Boolean) = prefsRepo.setWaBusinessEnabled(enabled)
     fun setIgnoreGroups(enabled: Boolean) = prefsRepo.setIgnoreGroups(enabled)
@@ -358,10 +459,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val cleanSender = senderName.trim().ifBlank { "Budi Santoso" }
-        val composedPrompt = CustomRulesManager.composeFromSettings(current)
 
         viewModelScope.launch {
             _simulatorState.value = SimulatorUiState.Loading(current.detectedProvider.displayName)
+            val composedPrompt = withContext(Dispatchers.IO) {
+                container.buildComposedPrompt(current, cleanMsg)
+            }
             val result = aiClient.generateReply(
                 rawApiKey = current.apiKey,
                 provider = current.detectedProvider,

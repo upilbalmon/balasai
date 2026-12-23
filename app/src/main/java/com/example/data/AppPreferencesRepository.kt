@@ -50,7 +50,14 @@ class AppPreferencesRepository(
             replyDelaySeconds = prefs.getInt(KEY_REPLY_DELAY_SECONDS, 30).coerceIn(0, 300),
             cooldownSeconds = prefs.getInt(KEY_COOLDOWN_SECONDS, 30).coerceIn(5, 300),
             replyLength = replyLength,
-            excludedContacts = prefs.getString(KEY_EXCLUDED_CONTACTS, "").orEmpty()
+            excludedContacts = prefs.getString(KEY_EXCLUDED_CONTACTS, "").orEmpty(),
+            githubSourceEnabled = prefs.getBoolean(KEY_GITHUB_ENABLED, false),
+            githubRepoUrl = prefs.getString(KEY_GITHUB_REPO_URL, "").orEmpty(),
+            githubBranch = prefs.getString(KEY_GITHUB_BRANCH, "").orEmpty(),
+            githubToken = secureKeyStore.getGitHubToken(),
+            githubAutoIncludeNewFiles = prefs.getBoolean(KEY_GITHUB_AUTO_INCLUDE_NEW, true),
+            githubSelectedPaths = prefs.getStringSet(KEY_GITHUB_SELECTED_PATHS, emptySet())?.toSet().orEmpty(),
+            githubHasSyncedOnce = prefs.getBoolean(KEY_GITHUB_HAS_SYNCED_ONCE, false)
         )
     }
 
@@ -178,6 +185,61 @@ class AppPreferencesRepository(
         _settings.value = _settings.value.copy(excludedContacts = raw.trim())
     }
 
+    fun setGitHubSourceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GITHUB_ENABLED, enabled).apply()
+        _settings.value = _settings.value.copy(githubSourceEnabled = enabled)
+    }
+
+    fun setGitHubAutoIncludeNewFiles(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GITHUB_AUTO_INCLUDE_NEW, enabled).apply()
+        _settings.value = _settings.value.copy(githubAutoIncludeNewFiles = enabled)
+    }
+
+    fun saveGitHubConfig(repoUrl: String, branch: String, token: String) {
+        val cleanUrl = repoUrl.trim()
+        val cleanBranch = branch.trim()
+        val cleanToken = token.trim()
+        secureKeyStore.saveGitHubToken(cleanToken)
+        prefs.edit()
+            .putString(KEY_GITHUB_REPO_URL, cleanUrl)
+            .putString(KEY_GITHUB_BRANCH, cleanBranch)
+            .apply()
+        _settings.value = _settings.value.copy(
+            githubRepoUrl = cleanUrl,
+            githubBranch = cleanBranch,
+            githubToken = cleanToken
+        )
+    }
+
+    fun saveGitHubSyncState(selectedPaths: Set<String>, hasSyncedOnce: Boolean = true) {
+        val copy = selectedPaths.toSet()
+        prefs.edit()
+            .putStringSet(KEY_GITHUB_SELECTED_PATHS, copy)
+            .putBoolean(KEY_GITHUB_HAS_SYNCED_ONCE, hasSyncedOnce)
+            .apply()
+        _settings.value = _settings.value.copy(
+            githubSelectedPaths = copy,
+            githubHasSyncedOnce = hasSyncedOnce
+        )
+    }
+
+    fun setGitHubSelectedPaths(selectedPaths: Set<String>) {
+        val copy = selectedPaths.toSet()
+        prefs.edit().putStringSet(KEY_GITHUB_SELECTED_PATHS, copy).apply()
+        _settings.value = _settings.value.copy(githubSelectedPaths = copy)
+    }
+
+    fun clearGitHubLocalState() {
+        prefs.edit()
+            .remove(KEY_GITHUB_SELECTED_PATHS)
+            .putBoolean(KEY_GITHUB_HAS_SYNCED_ONCE, false)
+            .apply()
+        _settings.value = _settings.value.copy(
+            githubSelectedPaths = emptySet(),
+            githubHasSyncedOnce = false
+        )
+    }
+
     companion object {
         private const val PREFS_NAME = "balasai_settings"
         private const val KEY_ENABLED = "auto_reply_enabled"
@@ -196,5 +258,11 @@ class AppPreferencesRepository(
         private const val KEY_COOLDOWN_SECONDS = "cooldown_seconds"
         private const val KEY_REPLY_LENGTH = "reply_length"
         private const val KEY_EXCLUDED_CONTACTS = "excluded_contacts"
+        private const val KEY_GITHUB_ENABLED = "github_source_enabled"
+        private const val KEY_GITHUB_REPO_URL = "github_repo_url"
+        private const val KEY_GITHUB_BRANCH = "github_branch"
+        private const val KEY_GITHUB_AUTO_INCLUDE_NEW = "github_auto_include_new"
+        private const val KEY_GITHUB_SELECTED_PATHS = "github_selected_paths"
+        private const val KEY_GITHUB_HAS_SYNCED_ONCE = "github_has_synced_once"
     }
 }

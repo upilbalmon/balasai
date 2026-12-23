@@ -126,6 +126,8 @@ private fun BalasAiApp(viewModel: MainViewModel) {
     val logSearchQuery by viewModel.logSearchQuery.collectAsStateWithLifecycle()
     val modelFetchState by viewModel.modelFetchState.collectAsStateWithLifecycle()
     val rulesError by viewModel.rulesError.collectAsStateWithLifecycle()
+    val githubManifest by viewModel.githubManifest.collectAsStateWithLifecycle()
+    val githubSyncState by viewModel.githubSyncState.collectAsStateWithLifecycle()
     val simulatorState by viewModel.simulatorState.collectAsStateWithLifecycle()
     val isAccessGranted by viewModel.isNotificationAccessGranted.collectAsStateWithLifecycle()
     val isServiceConnected by viewModel.isServiceConnected.collectAsStateWithLifecycle()
@@ -341,7 +343,16 @@ private fun BalasAiApp(viewModel: MainViewModel) {
                                     onSetExcludedContacts = viewModel::setExcludedContacts,
                                     onToggleWaPersonal = viewModel::setWaPersonalEnabled,
                                     onToggleWaBusiness = viewModel::setWaBusinessEnabled,
-                                    onClearAllLogs = viewModel::clearAllLogs
+                                    onClearAllLogs = viewModel::clearAllLogs,
+                                    githubManifest = githubManifest,
+                                    githubSyncState = githubSyncState,
+                                    onToggleGitHubEnabled = viewModel::setGitHubSourceEnabled,
+                                    onToggleGitHubAutoIncludeNew = viewModel::setGitHubAutoIncludeNewFiles,
+                                    onSyncGitHub = viewModel::syncGitHubSource,
+                                    onToggleGitHubFileSelection = viewModel::toggleGitHubFileSelection,
+                                    onSelectAllGitHubCategory = viewModel::selectAllGitHubCategory,
+                                    onClearGitHubLocalData = viewModel::clearGitHubLocalData,
+                                    onDismissGitHubMessages = viewModel::dismissGitHubMessages
                                 )
                             }
                         }

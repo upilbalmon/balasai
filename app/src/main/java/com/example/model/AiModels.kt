@@ -135,7 +135,14 @@ data class AppSettings(
     val replyDelaySeconds: Int = 30,
     val cooldownSeconds: Int = 30,
     val replyLength: ReplyLength = ReplyLength.NORMAL,
-    val excludedContacts: String = ""
+    val excludedContacts: String = "",
+    val githubSourceEnabled: Boolean = false,
+    val githubRepoUrl: String = "",
+    val githubBranch: String = "",
+    val githubToken: String = "",
+    val githubAutoIncludeNewFiles: Boolean = true,
+    val githubSelectedPaths: Set<String> = emptySet(),
+    val githubHasSyncedOnce: Boolean = false
 ) {
     val isConfigured: Boolean
         get() = apiKey.isNotBlank() &&

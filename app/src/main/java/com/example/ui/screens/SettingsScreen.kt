@@ -94,9 +94,13 @@ import com.example.data.CustomRulesManager
 import com.example.model.AiModelOption
 import com.example.model.AiProvider
 import com.example.model.AppSettings
+import com.example.model.GitHubSourceCategory
+import com.example.model.GitHubSourceManifest
+import com.example.model.GitHubSyncUiState
 import com.example.model.PromptPresets
 import com.example.model.ReplyLength
 import com.example.ui.components.BackgroundResilienceCard
+import com.example.ui.components.GitHubSourceCard
 import com.example.ui.components.SectionCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
@@ -132,6 +136,15 @@ fun SettingsScreen(
     onToggleWaPersonal: (Boolean) -> Unit,
     onToggleWaBusiness: (Boolean) -> Unit,
     onClearAllLogs: () -> Unit,
+    githubManifest: GitHubSourceManifest? = null,
+    githubSyncState: GitHubSyncUiState = GitHubSyncUiState(),
+    onToggleGitHubEnabled: (Boolean) -> Unit = {},
+    onToggleGitHubAutoIncludeNew: (Boolean) -> Unit = {},
+    onSyncGitHub: (repoUrl: String, branch: String, token: String) -> Unit = { _, _, _ -> },
+    onToggleGitHubFileSelection: (path: String, selected: Boolean) -> Unit = { _, _ -> },
+    onSelectAllGitHubCategory: (GitHubSourceCategory, Boolean) -> Unit = { _, _ -> },
+    onClearGitHubLocalData: () -> Unit = {},
+    onDismissGitHubMessages: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -836,6 +849,22 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        // Section 3b: GitHub Sources (rules/, skills/, knowledge/)
+        item {
+            GitHubSourceCard(
+                settings = settings,
+                manifest = githubManifest,
+                syncState = githubSyncState,
+                onToggleEnabled = onToggleGitHubEnabled,
+                onToggleAutoIncludeNew = onToggleGitHubAutoIncludeNew,
+                onSync = onSyncGitHub,
+                onToggleFileSelection = onToggleGitHubFileSelection,
+                onSelectAllCategory = onSelectAllGitHubCategory,
+                onClearLocalData = onClearGitHubLocalData,
+                onDismissMessages = onDismissGitHubMessages
+            )
         }
 
         // Section 4: Timing, Filters & Anti-Spam

@@ -170,7 +170,7 @@
 
     <!-- Custom AI Rules (.md & Text) -->
     <string name="rules_section_title">Aturan Custom AI (.md &amp; Teks)</string>
-    <string name="rules_priority_banner">Prioritas: 1. File .md → 2. Teks Bebas → 3. System Prompt → 4. Format</string>
+    <string name="rules_priority_banner">Prioritas: 1. File .md → 2. Teks → 3. GitHub rules/ → 4. System Prompt → 5. GitHub skills/ &amp; knowledge/ → 6. Format</string>
     <string name="rules_text_label">Aturan Tambahan (Teks Bebas)</string>
     <string name="rules_text_hint">Contoh: Jangan pernah memberi diskon di atas 10%. Selalu tanyakan kota pengiriman untuk cek ongkir.</string>
     <string name="rules_save_text">Simpan Aturan Teks</string>
@@ -180,6 +180,37 @@
     <string name="rules_file_limit_note">Format didukung: .md, .markdown, .txt (maks. 128 KB, dibaca aman via SAF tanpa izin penyimpanan luas).</string>
     <string name="rules_preview_composed">Lihat Pratinjau Prompt Gabungan</string>
     <string name="rules_preview_hide">Sembunyikan Pratinjau Prompt</string>
+
+    <!-- GitHub Sources -->
+    <string name="github_section_title">Sumber GitHub</string>
+    <string name="github_enable_title">Gunakan data GitHub</string>
+    <string name="github_enable_desc">Sertakan rules/, skills/, dan knowledge/ yang tersimpan lokal saat membalas pesan.</string>
+    <string name="github_repo_url_label">URL Repository GitHub</string>
+    <string name="github_repo_url_hint">https://github.com/pemilik/repo</string>
+    <string name="github_branch_label">Branch (opsional)</string>
+    <string name="github_branch_hint">Kosongkan untuk branch default</string>
+    <string name="github_token_label">Token GitHub (opsional)</string>
+    <string name="github_token_hint">Hanya untuk repo privat (tersamar)</string>
+    <string name="github_sync_button">Sinkronkan</string>
+    <string name="github_syncing">Menyinkronkan…</string>
+    <string name="github_clear_button">Hapus data lokal</string>
+    <string name="github_clear_confirm_title">Hapus Data Lokal GitHub?</string>
+    <string name="github_clear_confirm_desc">Seluruh file rules/, skills/, dan knowledge/ yang tersimpan lokal akan dihapus. Pengaturan URL tidak hilang.</string>
+    <string name="github_pick_files_button">Pilih file</string>
+    <string name="github_picker_title">Pilih File Sumber GitHub</string>
+    <string name="github_auto_include_new_title">Pakai file baru secara otomatis</string>
+    <string name="github_auto_include_new_desc">Jika aktif, file baru dari repo langsung dicentang saat sinkron ulang.</string>
+    <string name="github_select_all">Pilih semua</string>
+    <string name="github_deselect_all">Batal semua</string>
+    <string name="github_badge_new">Baru</string>
+    <string name="github_last_sync">Sinkron terakhir: %1$s</string>
+    <string name="github_not_synced">Belum pernah disinkronkan.</string>
+    <string name="github_show_files">Lihat daftar file</string>
+    <string name="github_hide_files">Sembunyikan daftar file</string>
+    <string name="github_skipped_title">File dilewati (%1$d)</string>
+    <string name="github_ai_privacy_note">Catatan: isi rules/, skills/, dan knowledge/ yang dipilih akan dikirim ke penyedia AI saat menyusun balasan. Jangan simpan password atau data rahasia di dalamnya.</string>
+    <string name="github_token_storage_note">Token disimpan terenkripsi dengan Android Keystore dan hanya dikirim ke api.github.com (tidak diteruskan saat redirect). Folder lokal dikecualikan dari backup.</string>
+    <string name="cd_toggle_github_token">Tampilkan atau sembunyikan token GitHub</string>
 
     <!-- Listener Diagnostics & Raw Logs -->
     <string name="diag_section_title">Diagnostik Listener</string>
