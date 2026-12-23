@@ -40,7 +40,10 @@ class ReplyAlarmReceiver : BroadcastReceiver() {
                 alarmManager.canScheduleExactAlarms()
             runCatching {
                 if (exactAllowed) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+                    alarmManager.setAlarmClock(
+                        AlarmManager.AlarmClockInfo(triggerAtMs, null),
+                        pendingIntent
+                    )
                 } else {
                     alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
                 }

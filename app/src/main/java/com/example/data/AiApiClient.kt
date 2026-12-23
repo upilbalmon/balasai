@@ -26,6 +26,7 @@ class AiApiClient(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
         .build()
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()

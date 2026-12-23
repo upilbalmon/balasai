@@ -1,9 +1,14 @@
 package com.example
 
 import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +72,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.service.BatteryOptimizationHelper
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SimulatorBottomSheet
@@ -139,6 +146,9 @@ private fun BalasAiApp(viewModel: MainViewModel) {
 
     var currentTab by rememberSaveable { mutableStateOf(NavTab.STATUS) }
     var showSimulator by rememberSaveable { mutableStateOf(false) }
+    var askedExactAlarm by rememberSaveable { mutableStateOf(false) }
+    var askedBatteryOpt by rememberSaveable { mutableStateOf(false) }
+    val currentSettings by rememberUpdatedState(settings)
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -170,6 +180,28 @@ private fun BalasAiApp(viewModel: MainViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.onAppResumed()
+                if (currentSettings.isEnabled) {
+                    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    val needsExactAlarm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        alarmManager != null && !alarmManager.canScheduleExactAlarms()
+                    if (needsExactAlarm) {
+                        if (!askedExactAlarm) {
+                            askedExactAlarm = true
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                        data = Uri.parse("package:${context.packageName}")
+                                    }
+                                )
+                            }
+                        }
+                    } else if (!BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)) {
+                        if (!askedBatteryOpt) {
+                            askedBatteryOpt = true
+                            BatteryOptimizationHelper.openRequestIgnoreBatteryOptimizations(context)
+                        }
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
