@@ -5,11 +5,35 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.example.model.AiProvider
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+enum class ApiKeyInvalidReason {
+    EMPTY,
+    CONTAINS_WHITESPACE,
+    CONTAINS_INVALID_CHARS,
+    TOO_SHORT,
+    UNRECOGNIZED_FORMAT
+}
+
+sealed interface ApiKeyValidationResult {
+    data class Valid(
+        val normalizedKey: String,
+        val provider: AiProvider
+    ) : ApiKeyValidationResult
+
+    data class Invalid(
+        val reason: ApiKeyInvalidReason,
+        val message: String
+    ) : ApiKeyValidationResult
+
+    val isValid: Boolean
+        get() = this is Valid
+}
 
 class SecureKeyStore(context: Context) {
 
@@ -21,7 +45,7 @@ class SecureKeyStore(context: Context) {
 
     fun saveApiKey(apiKey: String) {
         saveSecret(
-            rawValue = apiKey,
+            rawValue = normalizeApiKey(apiKey),
             alias = KEY_ALIAS,
             cipherKey = KEY_API_CIPHERTEXT,
             fallbackKey = KEY_API_FALLBACK,
@@ -29,12 +53,26 @@ class SecureKeyStore(context: Context) {
         )
     }
 
-    fun getApiKey(): String = getSecret(
-        alias = KEY_ALIAS,
-        cipherKey = KEY_API_CIPHERTEXT,
-        fallbackKey = KEY_API_FALLBACK,
-        encryptedFlagKey = KEY_IS_ENCRYPTED
+    fun saveValidatedApiKey(rawKey: String): ApiKeyValidationResult {
+        val result = validateApiKeyFormat(rawKey)
+        if (result is ApiKeyValidationResult.Valid) {
+            saveApiKey(result.normalizedKey)
+        }
+        return result
+    }
+
+    fun getApiKey(): String = normalizeApiKey(
+        getSecret(
+            alias = KEY_ALIAS,
+            cipherKey = KEY_API_CIPHERTEXT,
+            fallbackKey = KEY_API_FALLBACK,
+            encryptedFlagKey = KEY_IS_ENCRYPTED
+        )
     )
+
+    fun hasApiKey(): Boolean = getApiKey().isNotEmpty()
+
+    fun getMaskedApiKey(): String = maskApiKey(getApiKey())
 
     fun clearApiKey() {
         clearSecret(KEY_API_CIPHERTEXT, KEY_API_FALLBACK, KEY_IS_ENCRYPTED)
@@ -166,6 +204,7 @@ class SecureKeyStore(context: Context) {
 
     companion object {
         const val PREFS_NAME = "balasai_secure_prefs"
+        const val FULL_MASK = "••••••••••••••••"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "balasai_api_key_master"
         private const val KEY_GITHUB_TOKEN_ALIAS = "balasai_github_token_master"
@@ -176,5 +215,80 @@ class SecureKeyStore(context: Context) {
         private const val KEY_GITHUB_CIPHERTEXT = "enc_github_token"
         private const val KEY_GITHUB_FALLBACK = "enc_github_token_fb"
         private const val KEY_GITHUB_IS_ENCRYPTED = "is_github_token_encrypted"
+
+        private const val GEMINI_AQ_PREFIX = "AQ."
+        private const val MIN_GEMINI_AQ_KEY_LENGTH = 12
+        private const val MIN_GENERAL_KEY_LENGTH = 10
+        private val ALLOWED_KEY_CHARS_REGEX = Regex("^[A-Za-z0-9._~+-]+$")
+
+        fun normalizeApiKey(rawKey: String): String = rawKey.trim()
+
+        fun maskApiKey(rawKey: String): String {
+            return if (normalizeApiKey(rawKey).isEmpty()) "" else FULL_MASK
+        }
+
+        fun isGeminiAqKey(rawKey: String): Boolean {
+            val key = normalizeApiKey(rawKey)
+            return key.startsWith(GEMINI_AQ_PREFIX) &&
+                key.length >= MIN_GEMINI_AQ_KEY_LENGTH &&
+                !key.any { it.isWhitespace() } &&
+                ALLOWED_KEY_CHARS_REGEX.matches(key)
+        }
+
+        fun resolveProvider(rawKey: String): AiProvider {
+            val key = normalizeApiKey(rawKey)
+            if (key.isEmpty()) return AiProvider.UNKNOWN
+            return if (key.startsWith(GEMINI_AQ_PREFIX)) {
+                AiProvider.GOOGLE_GEMINI
+            } else {
+                AiProviderDetector.detectProvider(key)
+            }
+        }
+
+        fun validateApiKeyFormat(rawKey: String): ApiKeyValidationResult {
+            val trimmed = normalizeApiKey(rawKey)
+            if (trimmed.isEmpty()) {
+                return ApiKeyValidationResult.Invalid(
+                    reason = ApiKeyInvalidReason.EMPTY,
+                    message = "API Key tidak boleh kosong."
+                )
+            }
+            if (trimmed.any { it.isWhitespace() }) {
+                return ApiKeyValidationResult.Invalid(
+                    reason = ApiKeyInvalidReason.CONTAINS_WHITESPACE,
+                    message = "API Key tidak boleh mengandung spasi atau baris baru."
+                )
+            }
+            if (!ALLOWED_KEY_CHARS_REGEX.matches(trimmed)) {
+                return ApiKeyValidationResult.Invalid(
+                    reason = ApiKeyInvalidReason.CONTAINS_INVALID_CHARS,
+                    message = "API Key mengandung karakter yang tidak valid."
+                )
+            }
+            if (trimmed.startsWith(GEMINI_AQ_PREFIX)) {
+                return if (trimmed.length < MIN_GEMINI_AQ_KEY_LENGTH) {
+                    ApiKeyValidationResult.Invalid(
+                        reason = ApiKeyInvalidReason.TOO_SHORT,
+                        message = "Format API Key Gemini berawalan AQ. terlalu pendek."
+                    )
+                } else {
+                    ApiKeyValidationResult.Valid(trimmed, AiProvider.GOOGLE_GEMINI)
+                }
+            }
+            val provider = AiProviderDetector.detectProvider(trimmed)
+            if (provider == AiProvider.UNKNOWN) {
+                return ApiKeyValidationResult.Invalid(
+                    reason = ApiKeyInvalidReason.UNRECOGNIZED_FORMAT,
+                    message = "Format API Key belum dikenali. Gunakan awalan AIza…, AQ.…, sk-…, gsk_…, xai-…, atau sk-ant-…."
+                )
+            }
+            if (trimmed.length < MIN_GENERAL_KEY_LENGTH) {
+                return ApiKeyValidationResult.Invalid(
+                    reason = ApiKeyInvalidReason.TOO_SHORT,
+                    message = "API Key terlalu pendek. Periksa kembali kunci Anda."
+                )
+            }
+            return ApiKeyValidationResult.Valid(trimmed, provider)
+        }
     }
 }

@@ -46,11 +46,20 @@ class AppContainer(context: Context) {
     val diagnosticsTracker = ListenerDiagnosticsTracker()
 
     /**
-     * Menyusun system prompt akhir menggunakan data GitHub lokal (offline) bila diaktifkan.
+     * Menyusun system prompt akhir menggunakan data GitHub lokal (offline) bila diaktifkan
+     * serta memori percakapan singkat per pengirim.
      */
-    fun buildComposedPrompt(settings: AppSettings, incomingMessage: String): String {
+    fun buildComposedPrompt(
+        settings: AppSettings,
+        incomingMessage: String,
+        recentSentLogs: List<ReplyLogEntity> = emptyList()
+    ): String {
+        val conversationHistory = PromptContextSelector.formatConversationHistory(recentSentLogs)
         if (!settings.githubSourceEnabled) {
-            return CustomRulesManager.composeFromSettings(settings)
+            return CustomRulesManager.composeFromSettings(
+                settings = settings,
+                conversationHistory = conversationHistory
+            )
         }
         val manifest = gitHubSourceRepository.loadManifest()
         val documents = gitHubSourceRepository.loadDocuments(manifest)
@@ -59,14 +68,19 @@ class AppContainer(context: Context) {
         } else {
             emptySet()
         }
+        val keywordQuery = PromptContextSelector.buildKeywordMatchingText(
+            currentMessage = incomingMessage,
+            recentLogs = recentSentLogs
+        )
         val selected = PromptContextSelector.selectContext(
-            incomingMessage = incomingMessage,
+            incomingMessage = keywordQuery,
             documents = documents,
             enabledPaths = enabledPaths
         )
         return CustomRulesManager.composeFromSettings(
             settings = settings,
-            githubContext = if (selected.hasAnyContent) selected else null
+            githubContext = if (selected.hasAnyContent) selected else null,
+            conversationHistory = conversationHistory
         )
     }
 
@@ -142,7 +156,15 @@ class AppContainer(context: Context) {
             return
         }
 
-        val composedPrompt = buildComposedPrompt(settings, task.mergedMessage)
+        val recentSentLogs = replyLogRepository.getRecentSentForSender(
+            senderName = task.senderName,
+            packageName = task.packageName
+        )
+        val composedPrompt = buildComposedPrompt(
+            settings = settings,
+            incomingMessage = task.mergedMessage,
+            recentSentLogs = recentSentLogs
+        )
         val result = aiApiClient.generateReply(
             rawApiKey = settings.apiKey,
             provider = settings.detectedProvider,

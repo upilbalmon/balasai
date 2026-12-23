@@ -22,6 +22,7 @@ class ReplyAlarmReceiver : BroadcastReceiver() {
         (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BalasAI::AlarmWakeLock")
             .acquire(HANDOFF_WAKE_LOCK_MS)
+        container.diagnosticsTracker.record(DiagnosticStage.FGS, "ALARM bunyi")
         container.replyQueueScheduler.dispatchDue()
     }
 
@@ -38,7 +39,7 @@ class ReplyAlarmReceiver : BroadcastReceiver() {
             )
             val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                 alarmManager.canScheduleExactAlarms()
-            runCatching {
+            val result = runCatching {
                 if (exactAllowed) {
                     alarmManager.setAlarmClock(
                         AlarmManager.AlarmClockInfo(triggerAtMs, null),
@@ -48,6 +49,15 @@ class ReplyAlarmReceiver : BroadcastReceiver() {
                     alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
                 }
             }
+            val delaySec = (triggerAtMs - System.currentTimeMillis()) / 1000L
+            val hasil = result.fold(
+                onSuccess = { "OK" },
+                onFailure = { "${it.javaClass.simpleName}: ${it.message}" }
+            )
+            (context.applicationContext as? BalasAiApplication)?.container?.diagnosticsTracker?.record(
+                DiagnosticStage.FGS,
+                "ALARM pasang exact=$exactAllowed jeda=$delaySec hasil=$hasil"
+            )
         }
     }
 }

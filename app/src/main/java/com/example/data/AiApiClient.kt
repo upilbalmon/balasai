@@ -132,9 +132,19 @@ class AiApiClient(
             }
         }
 
+        val trimmedSender = senderName.trim()
+        val safeSenderName = if (
+            trimmedSender.isEmpty() ||
+            trimmedSender.all { it.isDigit() || it.isWhitespace() || it in "+-()" }
+        ) {
+            "Kak"
+        } else {
+            trimmedSender
+        }
+
         val userPrompt = buildString {
             append("Nama pengirim: ")
-            append(senderName.ifBlank { "Teman" })
+            append(safeSenderName)
             append("\nPesan masuk:\n")
             append(incomingMessage.trim())
         }

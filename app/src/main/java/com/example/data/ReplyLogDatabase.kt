@@ -38,6 +38,25 @@ interface ReplyLogDao {
     @Query("SELECT * FROM reply_logs WHERE id = :id LIMIT 1")
     suspend fun getLogById(id: Long): ReplyLogEntity?
 
+    @Query(
+        """
+        SELECT * FROM reply_logs
+        WHERE senderName = :senderName
+          AND packageName = :packageName
+          AND status = 'SENT'
+          AND isSimulated = 0
+          AND timestamp >= :sinceTimestamp
+        ORDER BY timestamp DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getRecentSentLogsForSender(
+        senderName: String,
+        packageName: String,
+        sinceTimestamp: Long,
+        limit: Int = 5
+    ): List<ReplyLogEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: ReplyLogEntity): Long
 
@@ -76,6 +95,19 @@ class ReplyLogRepository(private val dao: ReplyLogDao) {
 
     suspend fun getById(id: Long): ReplyLogEntity? = dao.getLogById(id)
 
+    suspend fun getRecentSentForSender(
+        senderName: String,
+        packageName: String,
+        windowMs: Long = CONVERSATION_MEMORY_WINDOW_MS,
+        limit: Int = CONVERSATION_MEMORY_LIMIT,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<ReplyLogEntity> = dao.getRecentSentLogsForSender(
+        senderName = senderName,
+        packageName = packageName,
+        sinceTimestamp = nowMs - windowMs,
+        limit = limit
+    )
+
     suspend fun insert(log: ReplyLogEntity): Long = dao.insertLog(log)
 
     suspend fun update(log: ReplyLogEntity) = dao.updateLog(log)
@@ -83,4 +115,9 @@ class ReplyLogRepository(private val dao: ReplyLogDao) {
     suspend fun deleteById(id: Long) = dao.deleteLogById(id)
 
     suspend fun clearAll() = dao.clearAllLogs()
+
+    companion object {
+        const val CONVERSATION_MEMORY_WINDOW_MS = 30 * 60 * 1000L
+        const val CONVERSATION_MEMORY_LIMIT = 5
+    }
 }

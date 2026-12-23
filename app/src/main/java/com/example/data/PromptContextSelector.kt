@@ -15,6 +15,8 @@ object PromptContextSelector {
     const val MAX_SKILLS_COUNT = 2
     const val MAX_SKILLS_CHARS = 4_000
     const val MAX_KNOWLEDGE_CHARS = 8_000
+    const val MAX_CONVERSATION_HISTORY_CHARS = 2_000
+    const val MAX_PREVIOUS_MESSAGES_FOR_CONTEXT = 2
     private const val MIN_PARTIAL_CHUNK_CHARS = 120
 
     private val STOP_WORDS = setOf(
@@ -165,6 +167,70 @@ object PromptContextSelector {
             matchedKnowledgeTitles = knowledgeResult.titles,
             knowledgeWasTruncated = knowledgeResult.truncated
         )
+    }
+
+    /**
+     * Memformat riwayat log menjadi pasangan Pelanggan/Admin berurutan lama ke baru,
+     * dengan batas [maxChars] karakter (membuang pasangan terlama lebih dulu).
+     */
+    fun formatConversationHistory(
+        logs: List<ReplyLogEntity>,
+        maxChars: Int = MAX_CONVERSATION_HISTORY_CHARS
+    ): String {
+        if (logs.isEmpty() || maxChars <= 0) return ""
+        val pairs = logs
+            .sortedWith(compareBy<ReplyLogEntity>({ it.timestamp }, { it.id }))
+            .mapNotNull { log ->
+                val customer = normalizeNewlines(log.incomingMessage).trim()
+                val admin = normalizeNewlines(log.replyMessage).trim()
+                if (customer.isEmpty() && admin.isEmpty()) return@mapNotNull null
+                buildString {
+                    if (customer.isNotEmpty()) append("Pelanggan: ").append(customer)
+                    if (customer.isNotEmpty() && admin.isNotEmpty()) append('\n')
+                    if (admin.isNotEmpty()) append("Admin: ").append(admin)
+                }
+            }
+        if (pairs.isEmpty()) return ""
+
+        val keptNewestFirst = mutableListOf<String>()
+        var totalChars = 0
+        for (pair in pairs.asReversed()) {
+            val separatorLen = if (keptNewestFirst.isEmpty()) 0 else 2
+            if (totalChars + separatorLen + pair.length <= maxChars) {
+                keptNewestFirst.add(pair)
+                totalChars += separatorLen + pair.length
+            } else {
+                if (keptNewestFirst.isEmpty()) {
+                    keptNewestFirst.add(pair.takeLast(maxChars).trimStart())
+                }
+                break
+            }
+        }
+        return keptNewestFirst.asReversed().joinToString("\n\n")
+    }
+
+    /**
+     * Menggabungkan pesan pelanggan saat ini dengan maksimal [maxPreviousCustomerMessages]
+     * pesan pelanggan sebelumnya untuk memperluas pencocokan kata kunci skills/ dan knowledge/.
+     */
+    fun buildKeywordMatchingText(
+        currentMessage: String,
+        recentLogs: List<ReplyLogEntity>,
+        maxPreviousCustomerMessages: Int = MAX_PREVIOUS_MESSAGES_FOR_CONTEXT
+    ): String {
+        val previousMessages = if (maxPreviousCustomerMessages > 0) {
+            recentLogs
+                .sortedWith(compareBy<ReplyLogEntity>({ it.timestamp }, { it.id }))
+                .map { normalizeNewlines(it.incomingMessage).trim() }
+                .filter { it.isNotEmpty() }
+                .takeLast(maxPreviousCustomerMessages)
+        } else {
+            emptyList()
+        }
+        val current = normalizeNewlines(currentMessage).trim()
+        return (previousMessages + current)
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
     }
 
     fun detectSyncTruncationWarnings(documents: List<GitHubSourceDocument>): List<String> {

@@ -90,7 +90,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AiProviderDetector
+import com.example.data.ApiKeyValidationResult
 import com.example.data.CustomRulesManager
+import com.example.data.SecureKeyStore
 import com.example.model.AiModelOption
 import com.example.model.AiProvider
 import com.example.model.AppSettings
@@ -149,7 +151,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
 
-    var draftKey by rememberSaveable(settings.apiKey) { mutableStateOf(settings.apiKey) }
+    var draftKey by rememberSaveable { mutableStateOf("") }
     var showKey by rememberSaveable { mutableStateOf(false) }
     var draftModel by rememberSaveable(settings.selectedModel) { mutableStateOf(settings.selectedModel) }
     var draftPrompt by rememberSaveable(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
@@ -174,12 +176,39 @@ fun SettingsScreen(
         }
     }
 
-    val detectedProvider = remember(draftKey) { AiProviderDetector.detectProvider(draftKey) }
+    val hasSavedKey = settings.apiKey.isNotBlank()
+    val savedMaskedKey = remember(settings.apiKey) { SecureKeyStore.maskApiKey(settings.apiKey) }
+    val savedProvider = remember(settings.apiKey) { SecureKeyStore.resolveProvider(settings.apiKey) }
+    val normalizedDraftKey = remember(draftKey) { SecureKeyStore.normalizeApiKey(draftKey) }
+    val keyValidation = remember(draftKey) { SecureKeyStore.validateApiKeyFormat(draftKey) }
+    val isDraftWhitespaceOnly = draftKey.isNotEmpty() && normalizedDraftKey.isEmpty()
+    val isDraftInvalid = normalizedDraftKey.isNotEmpty() && !keyValidation.isValid
+    val detectedProvider = remember(normalizedDraftKey, settings.apiKey) {
+        if (normalizedDraftKey.isNotEmpty()) {
+            SecureKeyStore.resolveProvider(normalizedDraftKey)
+        } else {
+            SecureKeyStore.resolveProvider(settings.apiKey)
+        }
+    }
+    val isDraftAqGemini = remember(normalizedDraftKey, settings.apiKey) {
+        if (normalizedDraftKey.isNotEmpty()) {
+            normalizedDraftKey.startsWith("AQ.")
+        } else {
+            settings.apiKey.startsWith("AQ.")
+        }
+    }
     val availableModels = remember(detectedProvider, modelFetchState.models, modelFetchState.provider) {
         if (modelFetchState.models.isNotEmpty() && modelFetchState.provider == detectedProvider) {
             modelFetchState.models
         } else {
             AiProviderDetector.defaultModelsFor(detectedProvider)
+        }
+    }
+
+    LaunchedEffect(settings.apiKey) {
+        if (settings.apiKey.isNotBlank() && normalizedDraftKey == settings.apiKey) {
+            draftKey = ""
+            showKey = false
         }
     }
 
@@ -272,17 +301,115 @@ fun SettingsScreen(
                     icon = Icons.Filled.Key
                 )
 
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("api_key_status_indicator"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (hasSavedKey) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasSavedKey) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hasSavedKey) Icons.Filled.Lock else Icons.Filled.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (hasSavedKey) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (hasSavedKey) {
+                                    "Status: Terpasang (${savedProvider.displayName})"
+                                } else {
+                                    "Status: Belum diatur"
+                                },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (hasSavedKey) {
+                                    val storageText = if (isKeystoreEncrypted) "Android Keystore" else "Mode privat lokal"
+                                    "Kunci: $savedMaskedKey · $storageText"
+                                } else {
+                                    "Tambahkan API Key valid (termasuk Gemini berawalan AQ.…) untuk mulai membalas."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        StatusPill(
+                            text = if (hasSavedKey) "Aktif" else "Kosong",
+                            containerColor = if (hasSavedKey) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer
+                            },
+                            contentColor = if (hasSavedKey) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            }
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = draftKey,
                     onValueChange = { draftKey = it },
-                    label = { Text(stringResource(R.string.settings_api_key_label)) },
-                    placeholder = { Text(stringResource(R.string.settings_api_key_hint)) },
+                    label = {
+                        Text(
+                            if (hasSavedKey) "Ganti API Key AI" else stringResource(R.string.settings_api_key_label)
+                        )
+                    },
+                    placeholder = { Text("AIza…, AQ.…, sk-…, gsk_…, xai-…, sk-ant-…") },
                     singleLine = true,
+                    isError = isDraftInvalid || isDraftWhitespaceOnly,
                     textStyle = MaterialTheme.typography.labelMedium,
                     visualTransformation = if (showKey) {
                         VisualTransformation.None
                     } else {
                         PasswordVisualTransformation()
+                    },
+                    supportingText = {
+                        val message = when {
+                            isDraftWhitespaceOnly -> "API Key tidak boleh hanya berisi spasi."
+                            isDraftInvalid && keyValidation is ApiKeyValidationResult.Invalid -> keyValidation.message
+                            keyValidation is ApiKeyValidationResult.Valid -> {
+                                val aqSuffix = if (normalizedDraftKey.startsWith("AQ.")) " (format AQ.)" else ""
+                                "Format valid · ${keyValidation.provider.displayName}$aqSuffix"
+                            }
+                            hasSavedKey -> "Biarkan kosong jika tidak ingin mengganti kunci tersimpan."
+                            else -> "API Key tidak boleh kosong."
+                        }
+                        val tint = when {
+                            isDraftInvalid || isDraftWhitespaceOnly -> MaterialTheme.colorScheme.error
+                            keyValidation is ApiKeyValidationResult.Valid -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Text(
+                            text = message,
+                            color = tint,
+                            modifier = Modifier.testTag("api_key_validation_message")
+                        )
                     },
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -291,7 +418,7 @@ fun SettingsScreen(
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
                                     if (!clipText.isNullOrBlank()) {
-                                        draftKey = clipText.trim()
+                                        draftKey = SecureKeyStore.normalizeApiKey(clipText)
                                     }
                                 },
                                 modifier = Modifier.testTag("paste_api_key_button")
@@ -356,9 +483,14 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when {
-                                    draftKey.isBlank() -> stringResource(R.string.settings_provider_empty)
-                                    detectedProvider == AiProvider.UNKNOWN -> stringResource(R.string.settings_provider_unknown)
-                                    else -> "${stringResource(R.string.settings_provider_detected)}: ${detectedProvider.displayName}"
+                                    normalizedDraftKey.isEmpty() && !hasSavedKey ->
+                                        stringResource(R.string.settings_provider_empty)
+                                    detectedProvider == AiProvider.UNKNOWN ->
+                                        stringResource(R.string.settings_provider_unknown)
+                                    isDraftAqGemini ->
+                                        "${stringResource(R.string.settings_provider_detected)}: ${detectedProvider.displayName} (format AQ.)"
+                                    else ->
+                                        "${stringResource(R.string.settings_provider_detected)}: ${detectedProvider.displayName}"
                                 },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (detectedProvider != AiProvider.UNKNOWN) {
@@ -368,7 +500,7 @@ fun SettingsScreen(
                                 }
                             )
                             Text(
-                                text = stringResource(R.string.settings_supported_prefixes),
+                                text = "Mendukung: Gemini (AIza… / AQ.…), OpenAI (sk-…), Groq (gsk_…), xAI (xai-…), Anthropic (sk-ant-…)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -429,8 +561,8 @@ fun SettingsScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { onFetchModels(draftKey) },
-                            enabled = !modelFetchState.isLoading,
+                            onClick = { onFetchModels(normalizedDraftKey.ifEmpty { settings.apiKey }) },
+                            enabled = !modelFetchState.isLoading && (keyValidation.isValid || (normalizedDraftKey.isEmpty() && hasSavedKey)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -473,11 +605,12 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (settings.apiKey.isNotBlank() || draftKey.isNotBlank()) {
+                    if (hasSavedKey || draftKey.isNotEmpty()) {
                         OutlinedButton(
                             onClick = {
                                 draftKey = ""
                                 draftModel = ""
+                                showKey = false
                                 onClearApiKey()
                             },
                             modifier = Modifier
@@ -493,7 +626,12 @@ fun SettingsScreen(
                         }
                     }
                     Button(
-                        onClick = { onSaveApiConfig(draftKey, draftModel) },
+                        onClick = {
+                            if (keyValidation is ApiKeyValidationResult.Valid) {
+                                onSaveApiConfig(keyValidation.normalizedKey, draftModel)
+                            }
+                        },
+                        enabled = keyValidation.isValid,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)

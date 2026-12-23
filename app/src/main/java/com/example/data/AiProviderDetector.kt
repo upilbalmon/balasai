@@ -13,6 +13,7 @@ object AiProviderDetector {
         return when {
             key.startsWith("AIza") && key.length >= 20 -> AiProvider.GOOGLE_GEMINI
             key.startsWith("AIza") -> AiProvider.GOOGLE_GEMINI
+            key.startsWith("AQ.") -> AiProvider.GOOGLE_GEMINI
             key.startsWith("sk-ant-") -> AiProvider.ANTHROPIC
             key.startsWith("gsk_") -> AiProvider.GROQ
             key.startsWith("xai-") -> AiProvider.XAI_GROK

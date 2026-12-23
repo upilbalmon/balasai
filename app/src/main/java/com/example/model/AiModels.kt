@@ -12,7 +12,7 @@ enum class AiProvider(
         id = "gemini",
         displayName = "Google Gemini",
         shortName = "Gemini",
-        prefixHint = "AIza…",
+        prefixHint = "AIza… / AQ.…",
         defaultFastModel = "gemini-2.5-flash",
         baseUrl = "https://generativelanguage.googleapis.com/v1beta"
     ),

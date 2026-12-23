@@ -257,7 +257,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 provider = provider,
                 isLoading = false,
                 models = emptyList(),
-                message = "Masukkan API Key dengan prefix valid (AIza…, sk-…, gsk_…, xai-…, sk-ant-…).",
+                message = "Masukkan API Key dengan prefix valid (AIza…, AQ.…, sk-…, gsk_…, xai-…, sk-ant-…).",
                 isError = true
             )
             return

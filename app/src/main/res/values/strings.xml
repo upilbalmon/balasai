@@ -86,14 +86,14 @@
     <string name="settings_title">Pengaturan</string>
     <string name="settings_section_api">API Key &amp; Deteksi Provider</string>
     <string name="settings_api_key_label">API Key AI</string>
-    <string name="settings_api_key_hint">AIza…, sk-…, gsk_…, xai-…, sk-ant-…</string>
+    <string name="settings_api_key_hint">AIza…, AQ.…, sk-…, gsk_…, xai-…, sk-ant-…</string>
     <string name="settings_api_storage_note">Disimpan lokal terenkripsi dengan Android Keystore dan dikecualikan dari backup cloud.</string>
     <string name="settings_api_saved">API Key tersimpan aman secara lokal.</string>
     <string name="settings_api_cleared">API Key berhasil dihapus.</string>
     <string name="settings_provider_detected">Provider Terdeteksi</string>
     <string name="settings_provider_unknown">Format belum dikenali</string>
     <string name="settings_provider_empty">Masukkan API Key untuk deteksi otomatis</string>
-    <string name="settings_supported_prefixes">Mendukung: Gemini (AIza…), OpenAI (sk-…), Groq (gsk_…), xAI (xai-…), Anthropic (sk-ant-…)</string>
+    <string name="settings_supported_prefixes">Mendukung: Gemini (AIza… / AQ.…), OpenAI (sk-…), Groq (gsk_…), xAI (xai-…), Anthropic (sk-ant-…)</string>
     <string name="settings_model_label">Model AI</string>
     <string name="settings_model_recommended">Cepat &amp; Hemat</string>
     <string name="settings_fetch_models">Ambil Daftar Model</string>

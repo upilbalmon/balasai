@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.BuildConfig
 import com.example.model.AiProvider
 import com.example.model.AppSettings
 import com.example.model.PromptPresets
@@ -10,12 +11,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class ApiKeySource {
+    NONE,
+    KEYSTORE,
+    BUILD_CONFIG_FALLBACK
+}
+
+data class ApiKeyStatus(
+    val isConfigured: Boolean = false,
+    val source: ApiKeySource = ApiKeySource.NONE,
+    val provider: AiProvider = AiProvider.UNKNOWN,
+    val maskedKey: String = "",
+    val isHardwareEncrypted: Boolean = false
+)
+
 class AppPreferencesRepository(
     context: Context,
-    private val secureKeyStore: SecureKeyStore
+    private val secureKeyStore: SecureKeyStore,
+    private val fallbackApiKeyProvider: () -> String = { readBuildConfigGeminiKey() }
 ) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _apiKeyStatus = MutableStateFlow(ApiKeyStatus())
+    val apiKeyStatus: StateFlow<ApiKeyStatus> = _apiKeyStatus.asStateFlow()
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -23,13 +42,29 @@ class AppPreferencesRepository(
     val isKeystoreEncrypted: Boolean
         get() = secureKeyStore.isHardwareBackedAvailable
 
+    fun getMaskedApiKey(): String = SecureKeyStore.maskApiKey(_settings.value.apiKey)
+
     private fun loadSettings(): AppSettings {
-        val apiKey = secureKeyStore.getApiKey()
-        val detected = AiProviderDetector.detectProvider(apiKey)
+        val storedKey = SecureKeyStore.normalizeApiKey(secureKeyStore.getApiKey())
+        val fallbackKey = if (storedKey.isEmpty()) resolveSafeFallbackKey() else ""
+        val apiKey = storedKey.ifEmpty { fallbackKey }
+        val keySource = when {
+            storedKey.isNotEmpty() -> ApiKeySource.KEYSTORE
+            fallbackKey.isNotEmpty() -> ApiKeySource.BUILD_CONFIG_FALLBACK
+            else -> ApiKeySource.NONE
+        }
+        val detected = SecureKeyStore.resolveProvider(apiKey)
         val savedModel = prefs.getString(KEY_SELECTED_MODEL, null).orEmpty()
         val effectiveModel = if (savedModel.isNotBlank()) savedModel else detected.defaultFastModel
         val lengthName = prefs.getString(KEY_REPLY_LENGTH, ReplyLength.NORMAL.name)
         val replyLength = ReplyLength.entries.firstOrNull { it.name == lengthName } ?: ReplyLength.NORMAL
+
+        _apiKeyStatus.value = buildApiKeyStatus(
+            apiKey = apiKey,
+            source = keySource,
+            provider = detected,
+            modelId = effectiveModel
+        )
 
         return AppSettings(
             isEnabled = prefs.getBoolean(KEY_ENABLED, false),
@@ -67,13 +102,23 @@ class AppPreferencesRepository(
     }
 
     fun saveApiConfig(rawKey: String, modelId: String) {
-        val trimmedKey = rawKey.trim()
-        val provider = AiProviderDetector.detectProvider(trimmedKey)
+        val validation = SecureKeyStore.validateApiKeyFormat(rawKey)
+        if (validation !is ApiKeyValidationResult.Valid) {
+            return
+        }
+        val trimmedKey = validation.normalizedKey
+        val provider = validation.provider
         val cleanModel = modelId.trim().ifBlank { provider.defaultFastModel }
         secureKeyStore.saveApiKey(trimmedKey)
         prefs.edit()
             .putString(KEY_SELECTED_MODEL, cleanModel)
             .apply()
+        _apiKeyStatus.value = buildApiKeyStatus(
+            apiKey = trimmedKey,
+            source = ApiKeySource.KEYSTORE,
+            provider = provider,
+            modelId = cleanModel
+        )
         _settings.value = _settings.value.copy(
             apiKey = trimmedKey,
             detectedProvider = provider,
@@ -87,6 +132,13 @@ class AppPreferencesRepository(
             .remove(KEY_SELECTED_MODEL)
             .putBoolean(KEY_ENABLED, false)
             .apply()
+        _apiKeyStatus.value = ApiKeyStatus(
+            isConfigured = false,
+            source = ApiKeySource.NONE,
+            provider = AiProvider.UNKNOWN,
+            maskedKey = "",
+            isHardwareEncrypted = isKeystoreEncrypted
+        )
         _settings.value = _settings.value.copy(
             isEnabled = false,
             apiKey = "",
@@ -94,6 +146,27 @@ class AppPreferencesRepository(
             selectedModel = ""
         )
     }
+
+    private fun resolveSafeFallbackKey(): String {
+        val candidate = runCatching { fallbackApiKeyProvider() }
+            .getOrDefault("")
+            .let(SecureKeyStore::normalizeApiKey)
+        if (candidate.isEmpty() || isPlaceholderKey(candidate)) return ""
+        return if (SecureKeyStore.validateApiKeyFormat(candidate).isValid) candidate else ""
+    }
+
+    private fun buildApiKeyStatus(
+        apiKey: String,
+        source: ApiKeySource,
+        provider: AiProvider,
+        modelId: String
+    ): ApiKeyStatus = ApiKeyStatus(
+        isConfigured = apiKey.isNotEmpty() && provider != AiProvider.UNKNOWN && modelId.isNotBlank(),
+        source = source,
+        provider = provider,
+        maskedKey = SecureKeyStore.maskApiKey(apiKey),
+        isHardwareEncrypted = source == ApiKeySource.KEYSTORE && isKeystoreEncrypted
+    )
 
     fun setSystemPrompt(prompt: String) {
         val clean = prompt.trim().ifBlank { PromptPresets.defaults.first().prompt }
@@ -264,5 +337,16 @@ class AppPreferencesRepository(
         private const val KEY_GITHUB_AUTO_INCLUDE_NEW = "github_auto_include_new"
         private const val KEY_GITHUB_SELECTED_PATHS = "github_selected_paths"
         private const val KEY_GITHUB_HAS_SYNCED_ONCE = "github_has_synced_once"
+
+        private fun readBuildConfigGeminiKey(): String = runCatching {
+            val field = BuildConfig::class.java.getDeclaredField("GEMINI_API_KEY")
+            (field.get(null) as? String)?.let(SecureKeyStore::normalizeApiKey).orEmpty()
+        }.getOrDefault("")
+
+        private fun isPlaceholderKey(key: String): Boolean {
+            return key.equals("MY_GEMINI_API_KEY", ignoreCase = true) ||
+                key.contains("YOUR_API_KEY", ignoreCase = true) ||
+                key.equals("PLACEHOLDER", ignoreCase = true)
+        }
     }
 }
