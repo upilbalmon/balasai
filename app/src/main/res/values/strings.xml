@@ -1,0 +1,198 @@
+<resources>
+    <string name="app_name">BalasAI</string>
+    <string name="service_label">BalasAI Auto-Responder</string>
+
+    <!-- Navigation -->
+    <string name="nav_status">Status</string>
+    <string name="nav_history">Riwayat</string>
+    <string name="nav_settings">Pengaturan</string>
+
+    <!-- Common -->
+    <string name="action_save">Simpan</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_clear_all">Hapus Semua</string>
+    <string name="action_close">Tutup</string>
+    <string name="action_test">Uji</string>
+    <string name="action_open_settings">Buka Pengaturan</string>
+    <string name="action_refresh">Segarkan</string>
+    <string name="cd_back">Kembali</string>
+    <string name="cd_clear_search">Hapus pencarian</string>
+    <string name="cd_toggle_visibility">Tampilkan atau sembunyikan kunci API</string>
+    <string name="cd_paste_key">Tempel kunci API</string>
+    <string name="cd_clear_key">Hapus kunci API</string>
+    <string name="cd_delete_log">Hapus log pesan</string>
+    <string name="cd_app_logo">Logo BalasAI</string>
+    <string name="cd_empty_logs">Ilustrasi belum ada riwayat balasan</string>
+
+    <!-- Status Screen -->
+    <string name="status_subtitle">Asisten balas otomatis WhatsApp</string>
+    <string name="status_active_title">Auto-Responder Aktif</string>
+    <string name="status_inactive_title">Auto-Responder Nonaktif</string>
+    <string name="status_active_desc">Memantau pesan masuk dan membalas otomatis melalui notifikasi.</string>
+    <string name="status_inactive_desc">Aktifkan sakelar di atas untuk mulai membalas pesan secara otomatis.</string>
+    <string name="status_listener_needed_title">Izin Akses Notifikasi Diperlukan</string>
+    <string name="status_listener_needed_desc">Izinkan BalasAI membaca notifikasi agar dapat mendeteksi pesan WhatsApp dan membalas lewat RemoteInput.</string>
+    <string name="status_listener_connected">Akses Notifikasi Terhubung</string>
+    <string name="status_listener_reconnecting">Izin aktif · menunggu koneksi sistem</string>
+    <string name="status_api_missing_title">API Key Belum Diatur</string>
+    <string name="status_api_missing_desc">Masukkan API Key AI di halaman Pengaturan untuk mulai menghasilkan balasan otomatis.</string>
+    <string name="status_api_missing_action">Atur API Key</string>
+    <string name="status_stat_sent">Terkirim</string>
+    <string name="status_stat_skipped">Dilewati</string>
+    <string name="status_stat_failed">Gagal</string>
+    <string name="status_stat_latency">Rata-rata</string>
+    <string name="status_today_overview">Ringkasan Hari Ini</string>
+    <string name="status_active_engine">Mesin AI Aktif</string>
+    <string name="status_target_apps">Aplikasi Dipantau</string>
+    <string name="status_wa_personal">WhatsApp</string>
+    <string name="status_wa_business">WhatsApp Business</string>
+    <string name="status_filters_summary">Perlindungan Anti-Spam</string>
+    <string name="status_test_cta">Uji Simulasi Balasan AI</string>
+    <string name="status_test_desc">Kirim pesan uji untuk melihat respons AI dari API Key dan system prompt Anda.</string>
+
+    <!-- Simulator Sheet -->
+    <string name="sim_title">Simulator Balasan AI</string>
+    <string name="sim_subtitle">Uji respons model tanpa menunggu pesan WhatsApp masuk.</string>
+    <string name="sim_sender_label">Nama Pengirim</string>
+    <string name="sim_sender_default">Budi Santoso</string>
+    <string name="sim_message_label">Pesan Masuk</string>
+    <string name="sim_message_hint">Halo kak, apakah stok produk masih tersedia hari ini?</string>
+    <string name="sim_generate">Buat Balasan Uji</string>
+    <string name="sim_generating">Memproses ke %1$s…</string>
+    <string name="sim_result_label">Hasil Balasan AI</string>
+    <string name="sim_save_to_log">Tersimpan ke Riwayat sebagai uji simulasi.</string>
+
+    <!-- History Screen -->
+    <string name="history_title">Riwayat Balasan</string>
+    <string name="history_search_hint">Cari pengirim atau isi pesan…</string>
+    <string name="filter_all">Semua</string>
+    <string name="filter_sent">Terkirim</string>
+    <string name="filter_skipped">Dilewati</string>
+    <string name="filter_failed">Gagal</string>
+    <string name="history_empty_title">Belum Ada Riwayat</string>
+    <string name="history_empty_desc">Setiap pesan WhatsApp yang diproses, dibalas, atau dilewati filter akan tercatat rapi di perangkat ini.</string>
+    <string name="history_empty_filter">Tidak ada catatan yang cocok dengan filter saat ini.</string>
+    <string name="history_clear_confirm_title">Hapus Semua Riwayat?</string>
+    <string name="history_clear_confirm_desc">Seluruh log pesan yang tersimpan di perangkat ini akan dihapus permanen.</string>
+    <string name="label_incoming">Pesan Masuk</string>
+    <string name="label_reply">Balasan AI</string>
+    <string name="label_reason">Alasan</string>
+    <string name="status_badge_sent">Terkirim</string>
+    <string name="status_badge_skipped">Dilewati</string>
+    <string name="status_badge_failed">Gagal</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Pengaturan</string>
+    <string name="settings_section_api">API Key &amp; Deteksi Provider</string>
+    <string name="settings_api_key_label">API Key AI</string>
+    <string name="settings_api_key_hint">AIza…, sk-…, gsk_…, xai-…, sk-ant-…</string>
+    <string name="settings_api_storage_note">Disimpan lokal terenkripsi dengan Android Keystore dan dikecualikan dari backup cloud.</string>
+    <string name="settings_api_saved">API Key tersimpan aman secara lokal.</string>
+    <string name="settings_api_cleared">API Key berhasil dihapus.</string>
+    <string name="settings_provider_detected">Provider Terdeteksi</string>
+    <string name="settings_provider_unknown">Format belum dikenali</string>
+    <string name="settings_provider_empty">Masukkan API Key untuk deteksi otomatis</string>
+    <string name="settings_supported_prefixes">Mendukung: Gemini (AIza…), OpenAI (sk-…), Groq (gsk_…), xAI (xai-…), Anthropic (sk-ant-…)</string>
+    <string name="settings_model_label">Model AI</string>
+    <string name="settings_model_recommended">Cepat &amp; Hemat</string>
+    <string name="settings_fetch_models">Ambil Daftar Model</string>
+    <string name="settings_fetching_models">Mengambil…</string>
+    <string name="settings_fetch_success">%1$d model tersedia dari %2$s</string>
+    <string name="settings_model_picker_title">Pilih Model %1$s</string>
+    <string name="settings_model_search_hint">Cari nama model…</string>
+    <string name="settings_model_custom_label">Atau masukkan ID model kustom</string>
+    <string name="settings_save_key">Simpan Kunci &amp; Model</string>
+
+    <string name="settings_section_prompt">System Prompt</string>
+    <string name="settings_prompt_label">Instruksi Kepribadian Balasan</string>
+    <string name="settings_prompt_hint">Tulis gaya bahasa, aturan, dan konteks balasan yang diinginkan…</string>
+    <string name="settings_prompt_presets">Templat Cepat</string>
+    <string name="settings_prompt_note">Nama pengirim dan isi pesan otomatis dikirim ke AI sebagai konteks percakapan.</string>
+    <string name="settings_save_prompt">Simpan Prompt</string>
+    <string name="settings_prompt_saved">System prompt diperbarui.</string>
+
+    <string name="settings_section_filters">Filter &amp; Anti-Spam</string>
+    <string name="settings_ignore_groups_title">Abaikan Pesan Grup</string>
+    <string name="settings_ignore_groups_desc">Lewati notifikasi percakapan grup agar bot tidak membalas ramai-ramai.</string>
+    <string name="settings_anti_loop_title">Anti-Looping</string>
+    <string name="settings_anti_loop_desc">Blokir pesan duplikat berulang, pantulan balasan sendiri, dan ping-pong cepat.</string>
+    <string name="settings_cooldown_title">Cooldown per Kontak</string>
+    <string name="settings_cooldown_value">%1$d detik</string>
+    <string name="settings_cooldown_desc">Jeda minimal sebelum AI boleh membalas kontak yang sama lagi.</string>
+    <string name="settings_reply_length_title">Panjang Balasan</string>
+    <string name="length_short">Singkat</string>
+    <string name="length_normal">Normal</string>
+    <string name="length_detailed">Detail</string>
+    <string name="settings_excluded_title">Kontak Dikecualikan</string>
+    <string name="settings_excluded_hint">Pisahkan koma, contoh: Ibu, Bos, Bank</string>
+    <string name="settings_excluded_desc">Pesan dari kontak yang namanya memuat kata ini tidak akan dibalas otomatis.</string>
+
+    <string name="settings_section_apps">Sumber Notifikasi</string>
+    <string name="settings_wa_desc">com.whatsapp</string>
+    <string name="settings_wab_desc">com.whatsapp.w4b</string>
+
+    <string name="settings_section_privacy">Izin &amp; Keamanan</string>
+    <string name="settings_notif_access_title">Akses Notifikasi Android</string>
+    <string name="settings_notif_granted">Diizinkan</string>
+    <string name="settings_notif_denied">Belum Diizinkan</string>
+    <string name="settings_encryption_title">Enkripsi Kunci Lokal</string>
+    <string name="settings_encryption_desc">AES-256-GCM · Android Keystore aktif</string>
+    <string name="settings_encryption_fallback">Penyimpanan lokal terisolasi (mode privat)</string>
+    <string name="settings_reset_title">Reset Riwayat Log</string>
+    <string name="settings_reset_desc">Hapus seluruh riwayat pesan yang tersimpan di perangkat.</string>
+
+    <!-- Delay Queue & Pending Status -->
+    <string name="filter_pending">Menunggu</string>
+    <string name="status_badge_pending">Menunggu</string>
+    <string name="queue_active_title">Antrean Balasan Aktif</string>
+    <string name="queue_countdown_format">Menunggu %1$d dtk</string>
+    <string name="queue_merged_count">%1$d pesan digabung</string>
+    <string name="action_cancel_reply">Batalkan</string>
+    <string name="settings_delay_title">Jeda / Delay Balasan</string>
+    <string name="settings_delay_value">%1$d detik</string>
+    <string name="settings_delay_instant">Instan (0 detik)</string>
+    <string name="settings_delay_desc">Tunggu sebelum mengirim balasan. Timer otomatis direset &amp; pesan digabung jika kontak mengirim pesan lanjutan.</string>
+
+    <!-- Background Resilience & Battery -->
+    <string name="bg_section_title">Ketahanan Latar Belakang</string>
+    <string name="bg_fgs_title">Layanan Latar Belakang (FGS)</string>
+    <string name="bg_fgs_running">Berjalan stabil di latar belakang</string>
+    <string name="bg_fgs_standby">Siaga (aktif saat Auto-Responder dinyalakan)</string>
+    <string name="bg_battery_title">Optimasi Baterai</string>
+    <string name="bg_battery_ignored">Dikecualikan (aman saat layar mati)</string>
+    <string name="bg_battery_restricted">Dibatasi sistem (risiko tertidur)</string>
+    <string name="bg_battery_cta">Bebaskan Baterai</string>
+    <string name="bg_oem_guide_title">Panduan Anti-Kill Perangkat</string>
+    <string name="bg_oem_guide_toggle">Lihat panduan %1$s</string>
+    <string name="bg_oem_guide_hide">Tutup panduan</string>
+    <string name="bg_app_info_cta">Info Aplikasi</string>
+
+    <!-- Custom AI Rules (.md & Text) -->
+    <string name="rules_section_title">Aturan Custom AI (.md &amp; Teks)</string>
+    <string name="rules_priority_banner">Prioritas: 1. File .md → 2. Teks Bebas → 3. System Prompt → 4. Format</string>
+    <string name="rules_text_label">Aturan Tambahan (Teks Bebas)</string>
+    <string name="rules_text_hint">Contoh: Jangan pernah memberi diskon di atas 10%. Selalu tanyakan kota pengiriman untuk cek ongkir.</string>
+    <string name="rules_save_text">Simpan Aturan Teks</string>
+    <string name="rules_import_btn">Import File .md / .txt</string>
+    <string name="rules_replace_btn">Ganti File</string>
+    <string name="rules_remove_btn">Hapus File</string>
+    <string name="rules_file_limit_note">Format didukung: .md, .markdown, .txt (maks. 128 KB, dibaca aman via SAF tanpa izin penyimpanan luas).</string>
+    <string name="rules_preview_composed">Lihat Pratinjau Prompt Gabungan</string>
+    <string name="rules_preview_hide">Sembunyikan Pratinjau Prompt</string>
+
+    <!-- Listener Diagnostics & Raw Logs -->
+    <string name="diag_section_title">Diagnostik Listener</string>
+    <string name="diag_connected">Terhubung ke sistem</string>
+    <string name="diag_disconnected">Terputus / belum terikat</string>
+    <string name="diag_rebind_button">Rebind Listener</string>
+    <string name="diag_show_logs">Tampilkan Log Mentah</string>
+    <string name="diag_hide_logs">Sembunyikan Log Mentah</string>
+    <string name="diag_copy_logs">Salin</string>
+    <string name="diag_clear_logs">Bersihkan</string>
+    <string name="diag_empty_logs">Belum ada event. Kirim pesan WhatsApp atau ketuk Rebind Listener untuk memeriksa koneksi.</string>
+    <string name="diag_copied_toast">Log diagnostik disalin ke clipboard.</string>
+    <string name="diag_stat_detected">Terdeteksi</string>
+    <string name="diag_stat_queued">Antrean</string>
+    <string name="diag_stat_skipped">Di-skip</string>
+</resources>

@@ -1,0 +1,437 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.BalasAiApplication
+import com.example.data.AiProviderDetector
+import com.example.data.CustomRulesManager
+import com.example.data.ReplyLogEntity
+import com.example.model.AiModelOption
+import com.example.model.AiProvider
+import com.example.model.AppSettings
+import com.example.model.LogStatus
+import com.example.model.ReplyLength
+import com.example.service.AutoReplyForegroundService
+import com.example.service.BatteryOptimizationHelper
+import com.example.service.DiagnosticCounters
+import com.example.service.DiagnosticEvent
+import com.example.service.MessageFilterEngine
+import com.example.service.PendingQueueItem
+import com.example.service.WhatsAppNotificationListenerService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Calendar
+
+data class TodayStats(
+    val sentCount: Int = 0,
+    val skippedCount: Int = 0,
+    val failedCount: Int = 0,
+    val pendingCount: Int = 0,
+    val avgLatencyMs: Long = 0L
+)
+
+enum class LogFilter(val status: LogStatus?) {
+    ALL(null),
+    PENDING(LogStatus.PENDING),
+    SENT(LogStatus.SENT),
+    SKIPPED(LogStatus.SKIPPED),
+    FAILED(LogStatus.FAILED)
+}
+
+sealed interface SimulatorUiState {
+    data object Idle : SimulatorUiState
+    data class Loading(val providerName: String) : SimulatorUiState
+    data class Success(val reply: String, val latencyMs: Long, val modelId: String) : SimulatorUiState
+    data class Error(val message: String) : SimulatorUiState
+}
+
+data class ModelFetchUiState(
+    val provider: AiProvider = AiProvider.UNKNOWN,
+    val isLoading: Boolean = false,
+    val models: List<AiModelOption> = emptyList(),
+    val message: String? = null,
+    val isError: Boolean = false
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val container = (application as BalasAiApplication).container
+    private val prefsRepo = container.preferencesRepository
+    private val logRepo = container.replyLogRepository
+    private val aiClient = container.aiApiClient
+
+    val settings: StateFlow<AppSettings> = prefsRepo.settings
+    val isKeystoreEncrypted: Boolean = prefsRepo.isKeystoreEncrypted
+
+    val isServiceConnected: StateFlow<Boolean> = WhatsAppNotificationListenerService.isConnected
+    val isForegroundServiceRunning: StateFlow<Boolean> = AutoReplyForegroundService.isRunning
+    val activeQueue: StateFlow<List<PendingQueueItem>> = container.replyQueueScheduler.activeQueue
+    val diagnosticEvents: StateFlow<List<DiagnosticEvent>> = container.diagnosticsTracker.events
+    val diagnosticCounters: StateFlow<DiagnosticCounters> = container.diagnosticsTracker.counters
+
+    private val _isNotificationAccessGranted = MutableStateFlow(
+        WhatsAppNotificationListenerService.isNotificationAccessGranted(application)
+    )
+    val isNotificationAccessGranted: StateFlow<Boolean> = _isNotificationAccessGranted.asStateFlow()
+
+    private val _isIgnoringBatteryOptimizations = MutableStateFlow(
+        BatteryOptimizationHelper.isIgnoringBatteryOptimizations(application)
+    )
+    val isIgnoringBatteryOptimizations: StateFlow<Boolean> = _isIgnoringBatteryOptimizations.asStateFlow()
+
+    val allLogs: StateFlow<List<ReplyLogEntity>> = logRepo.allLogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val todayStats: StateFlow<TodayStats> = combine(allLogs, activeQueue) { logs, queue ->
+        computeTodayStats(logs, queue.size)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TodayStats())
+
+    private val _logFilter = MutableStateFlow(LogFilter.ALL)
+    val logFilter: StateFlow<LogFilter> = _logFilter.asStateFlow()
+
+    private val _logSearchQuery = MutableStateFlow("")
+    val logSearchQuery: StateFlow<String> = _logSearchQuery.asStateFlow()
+
+    val filteredLogs: StateFlow<List<ReplyLogEntity>> = combine(
+        allLogs,
+        _logFilter,
+        _logSearchQuery
+    ) { logs, filter, query ->
+        val q = query.trim().lowercase()
+        logs.filter { log ->
+            val matchesFilter = filter.status == null || LogStatus.fromString(log.status) == filter.status
+            val matchesQuery = q.isEmpty() ||
+                log.senderName.lowercase().contains(q) ||
+                log.incomingMessage.lowercase().contains(q) ||
+                log.replyMessage.lowercase().contains(q) ||
+                log.reason.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _modelFetchState = MutableStateFlow(ModelFetchUiState())
+    val modelFetchState: StateFlow<ModelFetchUiState> = _modelFetchState.asStateFlow()
+
+    private val _simulatorState = MutableStateFlow<SimulatorUiState>(SimulatorUiState.Idle)
+    val simulatorState: StateFlow<SimulatorUiState> = _simulatorState.asStateFlow()
+
+    private val _rulesError = MutableStateFlow<String?>(null)
+    val rulesError: StateFlow<String?> = _rulesError.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    fun refreshSystemStatuses() {
+        val app = getApplication<Application>()
+        _isNotificationAccessGranted.value =
+            WhatsAppNotificationListenerService.isNotificationAccessGranted(app)
+        _isIgnoringBatteryOptimizations.value =
+            BatteryOptimizationHelper.isIgnoringBatteryOptimizations(app)
+    }
+
+    fun onAppResumed() {
+        refreshSystemStatuses()
+        if (_isNotificationAccessGranted.value && !isServiceConnected.value) {
+            WhatsAppNotificationListenerService.requestRebindService(
+                getApplication(),
+                container.diagnosticsTracker
+            )
+        }
+        container.syncForegroundServiceState()
+    }
+
+    fun refreshNotificationAccessStatus() = refreshSystemStatuses()
+
+    fun requestRebindListener() {
+        WhatsAppNotificationListenerService.requestRebindService(
+            getApplication(),
+            container.diagnosticsTracker
+        )
+        refreshSystemStatuses()
+        _toastMessage.value = "Permintaan rebind listener dikirim ke sistem."
+    }
+
+    fun clearDiagnosticLogs() {
+        container.diagnosticsTracker.clear()
+        _toastMessage.value = "Log diagnostik dibersihkan."
+    }
+
+    fun showInfoToast(message: String) {
+        _toastMessage.value = message
+    }
+
+    fun consumeToast() {
+        _toastMessage.value = null
+    }
+
+    fun clearRulesError() {
+        _rulesError.value = null
+    }
+
+    fun setAutoReplyEnabled(enabled: Boolean) {
+        if (enabled && !settings.value.isConfigured) {
+            _toastMessage.value = "Lengkapi API Key dan model terlebih dahulu di Pengaturan."
+            return
+        }
+        prefsRepo.setEnabled(enabled)
+        if (!enabled) {
+            viewModelScope.launch {
+                val cancelled = container.replyQueueScheduler.cancelAll()
+                cancelled.forEach { item ->
+                    if (item.logRowId > 0L) {
+                        logRepo.getById(item.logRowId)?.let { existing ->
+                            logRepo.update(
+                                existing.copy(
+                                    status = LogStatus.SKIPPED.name,
+                                    reason = "Dibatalkan karena auto-responder dinonaktifkan."
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        container.syncForegroundServiceState()
+    }
+
+    fun cancelPendingReply(senderKey: String) {
+        viewModelScope.launch {
+            container.cancelPendingReply(senderKey)
+            _toastMessage.value = "Balasan tertunda dibatalkan."
+        }
+    }
+
+    fun saveApiKeyAndModel(rawKey: String, modelId: String) {
+        val detected = AiProviderDetector.detectProvider(rawKey)
+        if (rawKey.trim().isNotEmpty() && detected == AiProvider.UNKNOWN) {
+            _toastMessage.value = "Prefix API Key belum dikenali. Periksa kembali format kunci Anda."
+            return
+        }
+        if (rawKey.trim().isEmpty()) {
+            prefsRepo.clearApiKey()
+            container.syncForegroundServiceState()
+            _modelFetchState.value = ModelFetchUiState()
+            _toastMessage.value = "API Key berhasil dihapus."
+            return
+        }
+        val cleanModel = modelId.trim().ifBlank { detected.defaultFastModel }
+        if (!AiProviderDetector.isValidModelId(cleanModel)) {
+            _toastMessage.value = "Format ID model tidak valid."
+            return
+        }
+        prefsRepo.saveApiConfig(rawKey, cleanModel)
+        _toastMessage.value = "Tersimpan (${detected.displayName} · $cleanModel)"
+    }
+
+    fun clearApiKey() {
+        prefsRepo.clearApiKey()
+        container.syncForegroundServiceState()
+        _modelFetchState.value = ModelFetchUiState()
+        _toastMessage.value = "API Key berhasil dihapus."
+    }
+
+    fun fetchModels(rawKey: String) {
+        val provider = AiProviderDetector.detectProvider(rawKey)
+        if (provider == AiProvider.UNKNOWN) {
+            _modelFetchState.value = ModelFetchUiState(
+                provider = provider,
+                isLoading = false,
+                models = emptyList(),
+                message = "Masukkan API Key dengan prefix valid (AIza…, sk-…, gsk_…, xai-…, sk-ant-…).",
+                isError = true
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _modelFetchState.value = ModelFetchUiState(provider = provider, isLoading = true)
+            val result = aiClient.fetchAvailableModels(rawKey, provider)
+            result.onSuccess { list ->
+                _modelFetchState.value = ModelFetchUiState(
+                    provider = provider,
+                    isLoading = false,
+                    models = list,
+                    message = "${list.size} model tersedia dari ${provider.displayName}",
+                    isError = false
+                )
+            }.onFailure { err ->
+                _modelFetchState.value = ModelFetchUiState(
+                    provider = provider,
+                    isLoading = false,
+                    models = AiProviderDetector.defaultModelsFor(provider),
+                    message = err.message ?: "Gagal mengambil daftar model. Menampilkan default cepat.",
+                    isError = true
+                )
+            }
+        }
+    }
+
+    fun setSystemPrompt(prompt: String) {
+        prefsRepo.setSystemPrompt(prompt)
+        _toastMessage.value = "System prompt diperbarui."
+    }
+
+    fun setCustomRulesText(rules: String) {
+        prefsRepo.setCustomRulesText(rules)
+        _toastMessage.value = "Aturan teks kustom disimpan."
+    }
+
+    fun importCustomRulesFile(uri: Uri) {
+        viewModelScope.launch {
+            _rulesError.value = null
+            val result = withContext(Dispatchers.IO) {
+                CustomRulesManager.importFromUri(getApplication(), uri)
+            }
+            result.onSuccess { parsed ->
+                prefsRepo.saveCustomRulesFile(parsed.fileName, parsed.content)
+                val truncNote = if (parsed.wasTruncated) " (dipotong otomatis ke ${CustomRulesManager.MAX_CHARS_IN_PROMPT} karakter)" else ""
+                _toastMessage.value = "Berhasil impor ${parsed.fileName} (${parsed.wordCount} kata)$truncNote"
+            }.onFailure { err ->
+                _rulesError.value = err.message ?: "Gagal mengimpor file aturan."
+            }
+        }
+    }
+
+    fun setCustomRulesFileEnabled(enabled: Boolean) {
+        prefsRepo.setCustomRulesFileEnabled(enabled)
+    }
+
+    fun clearCustomRulesFile() {
+        prefsRepo.clearCustomRulesFile()
+        _rulesError.value = null
+        _toastMessage.value = "File aturan kustom dihapus."
+    }
+
+    fun setWaPersonalEnabled(enabled: Boolean) = prefsRepo.setWaPersonalEnabled(enabled)
+    fun setWaBusinessEnabled(enabled: Boolean) = prefsRepo.setWaBusinessEnabled(enabled)
+    fun setIgnoreGroups(enabled: Boolean) = prefsRepo.setIgnoreGroups(enabled)
+    fun setAntiLoopEnabled(enabled: Boolean) = prefsRepo.setAntiLoopEnabled(enabled)
+    fun setReplyDelaySeconds(seconds: Int) = prefsRepo.setReplyDelaySeconds(seconds)
+    fun setCooldownSeconds(seconds: Int) = prefsRepo.setCooldownSeconds(seconds)
+    fun setReplyLength(length: ReplyLength) = prefsRepo.setReplyLength(length)
+    fun setExcludedContacts(raw: String) = prefsRepo.setExcludedContacts(raw)
+
+    fun setLogFilter(filter: LogFilter) {
+        _logFilter.value = filter
+    }
+
+    fun setLogSearchQuery(query: String) {
+        _logSearchQuery.value = query
+    }
+
+    fun deleteLog(id: Long) {
+        viewModelScope.launch { logRepo.deleteById(id) }
+    }
+
+    fun clearAllLogs() {
+        viewModelScope.launch {
+            logRepo.clearAll()
+            _toastMessage.value = "Seluruh riwayat berhasil dihapus."
+        }
+    }
+
+    fun resetSimulator() {
+        _simulatorState.value = SimulatorUiState.Idle
+    }
+
+    fun runSimulator(senderName: String, message: String) {
+        val current = settings.value
+        if (!current.isConfigured) {
+            _simulatorState.value = SimulatorUiState.Error(
+                "Atur API Key terlebih dahulu di halaman Pengaturan sebelum menjalankan simulasi."
+            )
+            return
+        }
+        val cleanMsg = message.trim()
+        if (cleanMsg.isEmpty()) {
+            _simulatorState.value = SimulatorUiState.Error("Tuliskan pesan uji terlebih dahulu.")
+            return
+        }
+        val cleanSender = senderName.trim().ifBlank { "Budi Santoso" }
+        val composedPrompt = CustomRulesManager.composeFromSettings(current)
+
+        viewModelScope.launch {
+            _simulatorState.value = SimulatorUiState.Loading(current.detectedProvider.displayName)
+            val result = aiClient.generateReply(
+                rawApiKey = current.apiKey,
+                provider = current.detectedProvider,
+                modelId = current.selectedModel,
+                systemPrompt = composedPrompt,
+                senderName = cleanSender,
+                incomingMessage = cleanMsg,
+                replyLength = current.replyLength,
+                systemPromptAlreadyComposed = true
+            )
+            result.onSuccess { res ->
+                _simulatorState.value = SimulatorUiState.Success(
+                    reply = res.replyText,
+                    latencyMs = res.latencyMs,
+                    modelId = res.modelId
+                )
+                logRepo.insert(
+                    ReplyLogEntity(
+                        packageName = MessageFilterEngine.PKG_WHATSAPP,
+                        appLabel = "Simulasi WA",
+                        senderName = cleanSender,
+                        incomingMessage = cleanMsg,
+                        replyMessage = res.replyText,
+                        providerName = res.provider.shortName,
+                        modelId = res.modelId,
+                        status = LogStatus.SENT.name,
+                        latencyMs = res.latencyMs,
+                        isSimulated = true
+                    )
+                )
+            }.onFailure { err ->
+                val errMsg = err.message ?: "Gagal menghubungi AI."
+                _simulatorState.value = SimulatorUiState.Error(errMsg)
+                logRepo.insert(
+                    ReplyLogEntity(
+                        packageName = MessageFilterEngine.PKG_WHATSAPP,
+                        appLabel = "Simulasi WA",
+                        senderName = cleanSender,
+                        incomingMessage = cleanMsg,
+                        providerName = current.detectedProvider.shortName,
+                        modelId = current.selectedModel,
+                        status = LogStatus.FAILED.name,
+                        reason = errMsg,
+                        isSimulated = true
+                    )
+                )
+            }
+        }
+    }
+
+    private fun computeTodayStats(logs: List<ReplyLogEntity>, activeQueueCount: Int): TodayStats {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val startOfDay = cal.timeInMillis
+        val todayLogs = logs.filter { it.timestamp >= startOfDay }
+        val sent = todayLogs.filter { LogStatus.fromString(it.status) == LogStatus.SENT }
+        val skipped = todayLogs.count { LogStatus.fromString(it.status) == LogStatus.SKIPPED }
+        val failed = todayLogs.count { LogStatus.fromString(it.status) == LogStatus.FAILED }
+        val latencies = sent.map { it.latencyMs }.filter { it > 0L }
+        val avg = if (latencies.isNotEmpty()) latencies.average().toLong() else 0L
+        return TodayStats(
+            sentCount = sent.size,
+            skippedCount = skipped,
+            failedCount = failed,
+            pendingCount = activeQueueCount,
+            avgLatencyMs = avg
+        )
+    }
+}

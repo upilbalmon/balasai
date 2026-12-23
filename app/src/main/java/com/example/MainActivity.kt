@@ -1,0 +1,353 @@
+package com.example
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SimulatorBottomSheet
+import com.example.ui.screens.StatusScreen
+import com.example.ui.theme.BalasAiTheme
+import com.example.viewmodel.MainViewModel
+
+enum class NavTab(
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+) {
+    STATUS(
+        R.string.nav_status,
+        Icons.Filled.Dashboard,
+        Icons.Outlined.Dashboard,
+        "nav_tab_status"
+    ),
+    HISTORY(
+        R.string.nav_history,
+        Icons.Filled.History,
+        Icons.Outlined.History,
+        "nav_tab_history"
+    ),
+    SETTINGS(
+        R.string.nav_settings,
+        Icons.Filled.Settings,
+        Icons.Outlined.Settings,
+        "nav_tab_settings"
+    )
+}
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            BalasAiTheme {
+                BalasAiApp(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BalasAiApp(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val allLogs by viewModel.allLogs.collectAsStateWithLifecycle()
+    val filteredLogs by viewModel.filteredLogs.collectAsStateWithLifecycle()
+    val activeQueue by viewModel.activeQueue.collectAsStateWithLifecycle()
+    val todayStats by viewModel.todayStats.collectAsStateWithLifecycle()
+    val logFilter by viewModel.logFilter.collectAsStateWithLifecycle()
+    val logSearchQuery by viewModel.logSearchQuery.collectAsStateWithLifecycle()
+    val modelFetchState by viewModel.modelFetchState.collectAsStateWithLifecycle()
+    val rulesError by viewModel.rulesError.collectAsStateWithLifecycle()
+    val simulatorState by viewModel.simulatorState.collectAsStateWithLifecycle()
+    val isAccessGranted by viewModel.isNotificationAccessGranted.collectAsStateWithLifecycle()
+    val isServiceConnected by viewModel.isServiceConnected.collectAsStateWithLifecycle()
+    val isForegroundServiceRunning by viewModel.isForegroundServiceRunning.collectAsStateWithLifecycle()
+    val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
+    val diagnosticEvents by viewModel.diagnosticEvents.collectAsStateWithLifecycle()
+    val diagnosticCounters by viewModel.diagnosticCounters.collectAsStateWithLifecycle()
+    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+
+    var currentTab by rememberSaveable { mutableStateOf(NavTab.STATUS) }
+    var showSimulator by rememberSaveable { mutableStateOf(false) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Graceful runtime POST_NOTIFICATIONS request on Android 13+ when enabling auto-reply FGS
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.setAutoReplyEnabled(true)
+    }
+
+    val handleToggleEnabled: (Boolean) -> Unit = { enabled ->
+        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                viewModel.setAutoReplyEnabled(true)
+            }
+        } else {
+            viewModel.setAutoReplyEnabled(enabled)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(toastMessage) {
+        val msg = toastMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.consumeToast()
+    }
+
+    BackHandler(enabled = currentTab != NavTab.STATUS) {
+        currentTab = NavTab.STATUS
+    }
+
+    if (showSimulator) {
+        SimulatorBottomSheet(
+            simulatorState = simulatorState,
+            onRunSimulation = viewModel::runSimulator,
+            onDismiss = {
+                showSimulator = false
+                viewModel.resetSimulator()
+            }
+        )
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets.statusBars,
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            NavTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(tab.labelRes)) },
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                        ) {
+                            NavTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(tab.labelRes)) },
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                fadeIn(animationSpec = tween(180)) togetherWith
+                                    fadeOut(animationSpec = tween(140))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 680.dp),
+                            label = "tab_content"
+                        ) { tab ->
+                            when (tab) {
+                                NavTab.STATUS -> StatusScreen(
+                                    settings = settings,
+                                    stats = todayStats,
+                                    activeQueue = activeQueue,
+                                    isNotificationAccessGranted = isAccessGranted,
+                                    isServiceConnected = isServiceConnected,
+                                    isForegroundServiceRunning = isForegroundServiceRunning,
+                                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                                    diagnosticCounters = diagnosticCounters,
+                                    diagnosticEvents = diagnosticEvents,
+                                    onToggleEnabled = handleToggleEnabled,
+                                    onToggleWaPersonal = viewModel::setWaPersonalEnabled,
+                                    onToggleWaBusiness = viewModel::setWaBusinessEnabled,
+                                    onCancelPending = viewModel::cancelPendingReply,
+                                    onRebindListener = viewModel::requestRebindListener,
+                                    onRefreshDiagnostics = viewModel::refreshSystemStatuses,
+                                    onClearDiagnostics = viewModel::clearDiagnosticLogs,
+                                    onDiagnosticsCopied = {
+                                        viewModel.showInfoToast(context.getString(R.string.diag_copied_toast))
+                                    },
+                                    onOpenSettings = { currentTab = NavTab.SETTINGS },
+                                    onOpenSimulator = { showSimulator = true }
+                                )
+
+                                NavTab.HISTORY -> HistoryScreen(
+                                    logs = filteredLogs,
+                                    activeQueue = activeQueue,
+                                    totalLogsCount = allLogs.size,
+                                    selectedFilter = logFilter,
+                                    searchQuery = logSearchQuery,
+                                    onSelectFilter = viewModel::setLogFilter,
+                                    onSearchChange = viewModel::setLogSearchQuery,
+                                    onCancelPending = viewModel::cancelPendingReply,
+                                    onDeleteLog = viewModel::deleteLog,
+                                    onClearAll = viewModel::clearAllLogs
+                                )
+
+                                NavTab.SETTINGS -> SettingsScreen(
+                                    settings = settings,
+                                    modelFetchState = modelFetchState,
+                                    rulesError = rulesError,
+                                    isKeystoreEncrypted = viewModel.isKeystoreEncrypted,
+                                    isNotificationAccessGranted = isAccessGranted,
+                                    isForegroundServiceRunning = isForegroundServiceRunning,
+                                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                                    onSaveApiConfig = viewModel::saveApiKeyAndModel,
+                                    onClearApiKey = viewModel::clearApiKey,
+                                    onFetchModels = viewModel::fetchModels,
+                                    onSaveSystemPrompt = viewModel::setSystemPrompt,
+                                    onSaveCustomRulesText = viewModel::setCustomRulesText,
+                                    onImportCustomRulesUri = viewModel::importCustomRulesFile,
+                                    onToggleCustomRulesFileEnabled = viewModel::setCustomRulesFileEnabled,
+                                    onClearCustomRulesFile = viewModel::clearCustomRulesFile,
+                                    onDismissRulesError = viewModel::clearRulesError,
+                                    onToggleIgnoreGroups = viewModel::setIgnoreGroups,
+                                    onToggleAntiLoop = viewModel::setAntiLoopEnabled,
+                                    onSetReplyDelaySeconds = viewModel::setReplyDelaySeconds,
+                                    onSetCooldownSeconds = viewModel::setCooldownSeconds,
+                                    onSetReplyLength = viewModel::setReplyLength,
+                                    onSetExcludedContacts = viewModel::setExcludedContacts,
+                                    onToggleWaPersonal = viewModel::setWaPersonalEnabled,
+                                    onToggleWaBusiness = viewModel::setWaBusinessEnabled,
+                                    onClearAllLogs = viewModel::clearAllLogs
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

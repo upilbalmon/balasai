@@ -1,0 +1,150 @@
+package com.example.model
+
+enum class AiProvider(
+    val id: String,
+    val displayName: String,
+    val shortName: String,
+    val prefixHint: String,
+    val defaultFastModel: String,
+    val baseUrl: String
+) {
+    GOOGLE_GEMINI(
+        id = "gemini",
+        displayName = "Google Gemini",
+        shortName = "Gemini",
+        prefixHint = "AIza…",
+        defaultFastModel = "gemini-2.5-flash",
+        baseUrl = "https://generativelanguage.googleapis.com/v1beta"
+    ),
+    OPENAI(
+        id = "openai",
+        displayName = "OpenAI",
+        shortName = "OpenAI",
+        prefixHint = "sk-proj-… / sk-…",
+        defaultFastModel = "gpt-4o-mini",
+        baseUrl = "https://api.openai.com/v1"
+    ),
+    GROQ(
+        id = "groq",
+        displayName = "Groq",
+        shortName = "Groq",
+        prefixHint = "gsk_…",
+        defaultFastModel = "llama-3.3-70b-versatile",
+        baseUrl = "https://api.groq.com/openai/v1"
+    ),
+    XAI_GROK(
+        id = "xai",
+        displayName = "xAI Grok",
+        shortName = "Grok",
+        prefixHint = "xai-…",
+        defaultFastModel = "grok-3-mini-fast",
+        baseUrl = "https://api.x.ai/v1"
+    ),
+    ANTHROPIC(
+        id = "anthropic",
+        displayName = "Anthropic Claude",
+        shortName = "Claude",
+        prefixHint = "sk-ant-…",
+        defaultFastModel = "claude-haiku-4-5-20251001",
+        baseUrl = "https://api.anthropic.com/v1"
+    ),
+    UNKNOWN(
+        id = "unknown",
+        displayName = "Tidak Dikenali",
+        shortName = "—",
+        prefixHint = "?",
+        defaultFastModel = "",
+        baseUrl = ""
+    );
+
+    companion object {
+        fun fromId(id: String): AiProvider = entries.firstOrNull { it.id == id } ?: UNKNOWN
+    }
+}
+
+data class AiModelOption(
+    val id: String,
+    val displayName: String,
+    val isRecommendedFast: Boolean = false
+)
+
+enum class ReplyLength(val maxTokens: Int, val promptHint: String) {
+    SHORT(160, "Jawab sangat singkat, padat, dan natural maksimal 1-2 kalimat."),
+    NORMAL(320, "Jawab jelas, hangat, dan ringkas dalam 2-4 kalimat."),
+    DETAILED(640, "Jawab lengkap dan informatif tetapi tetap rapi seperti pesan WhatsApp.")
+}
+
+data class PromptPreset(
+    val id: String,
+    val title: String,
+    val prompt: String
+)
+
+object PromptPresets {
+    val defaults = listOf(
+        PromptPreset(
+            id = "friendly",
+            title = "Asisten Ramah",
+            prompt = "Kamu adalah asisten pribadi yang ramah, sopan, dan natural berbahasa Indonesia. Balas pesan WhatsApp dengan hangat, ringkas, dan membantu seperti manusia. Jangan mengaku sebagai bot kecuali ditanya langsung."
+        ),
+        PromptPreset(
+            id = "cs_store",
+            title = "CS Toko Online",
+            prompt = "Kamu adalah customer service toko online yang ramah, cepat, dan solutif. Jawab pertanyaan pelanggan dengan bahasa Indonesia yang santai-sopan, sapa nama pengirim bila tersedia, dan beri tahu bahwa tim akan segera menindaklanjuti pesanan."
+        ),
+        PromptPreset(
+            id = "busy",
+            title = "Sedang Rapat",
+            prompt = "Saya sedang rapat atau sibuk sehingga belum bisa membaca pesan langsung. Balas pesan masuk dengan sopan, sampaikan saya akan segera merespons kembali setelah selesai, dan tanyakan jika ada hal mendesak."
+        ),
+        PromptPreset(
+            id = "formal",
+            title = "Profesional",
+            prompt = "Balas pesan WhatsApp dengan nada profesional, santun, jelas, dan to-the-point menggunakan bahasa Indonesia baku yang tetap nyaman dibaca."
+        )
+    )
+}
+
+enum class LogStatus {
+    PENDING,
+    SENT,
+    SKIPPED,
+    FAILED;
+
+    companion object {
+        fun fromString(value: String): LogStatus =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: FAILED
+    }
+}
+
+data class AppSettings(
+    val isEnabled: Boolean = false,
+    val apiKey: String = "",
+    val detectedProvider: AiProvider = AiProvider.UNKNOWN,
+    val selectedModel: String = "",
+    val systemPrompt: String = PromptPresets.defaults.first().prompt,
+    val customRulesText: String = "",
+    val customRulesFileName: String = "",
+    val customRulesFileContent: String = "",
+    val customRulesFileUpdatedAt: Long = 0L,
+    val customRulesFileEnabled: Boolean = true,
+    val waPersonalEnabled: Boolean = true,
+    val waBusinessEnabled: Boolean = true,
+    val ignoreGroups: Boolean = true,
+    val antiLoopEnabled: Boolean = true,
+    val replyDelaySeconds: Int = 30,
+    val cooldownSeconds: Int = 30,
+    val replyLength: ReplyLength = ReplyLength.NORMAL,
+    val excludedContacts: String = ""
+) {
+    val isConfigured: Boolean
+        get() = apiKey.isNotBlank() &&
+            detectedProvider != AiProvider.UNKNOWN &&
+            selectedModel.isNotBlank()
+
+    val hasActiveFileRules: Boolean
+        get() = customRulesFileEnabled && customRulesFileContent.isNotBlank()
+
+    val hasActiveTextRules: Boolean
+        get() = customRulesText.isNotBlank()
+}

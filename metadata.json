@@ -1,0 +1,6 @@
+{
+  "name": "BalasAI",
+  "description": "Auto-responder WhatsApp dan WhatsApp Business berbasis AI dengan deteksi otomatis provider/model API Key dan filter anti-spam.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
