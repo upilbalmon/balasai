@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -11,6 +12,9 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.model.ImportantChatStatus
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "reply_logs")
@@ -28,6 +32,25 @@ data class ReplyLogEntity(
     val latencyMs: Long = 0,
     val isSimulated: Boolean = false,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "important_chats",
+    indices = [Index(value = ["senderKey"])]
+)
+data class ImportantChatEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val senderKey: String,
+    val timestamp: Long = System.currentTimeMillis(),
+    val senderName: String,
+    val packageName: String,
+    val appLabel: String,
+    val category: String,
+    val summary: String,
+    val originalMessage: String,
+    val botReply: String = "",
+    val messageCount: Int = 1,
+    val status: String = ImportantChatStatus.BARU.name
 )
 
 @Dao
@@ -70,13 +93,79 @@ interface ReplyLogDao {
     suspend fun clearAllLogs()
 }
 
-@Database(entities = [ReplyLogEntity::class], version = 1, exportSchema = false)
+@Dao
+interface ImportantChatDao {
+    @Query("SELECT * FROM important_chats ORDER BY timestamp DESC")
+    fun getAllImportantChats(): Flow<List<ImportantChatEntity>>
+
+    @Query("SELECT COUNT(*) FROM important_chats WHERE status != 'SELESAI'")
+    fun getUnresolvedCount(): Flow<Int>
+
+    @Query("SELECT * FROM important_chats WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ImportantChatEntity?
+
+    @Query(
+        """
+        SELECT * FROM important_chats
+        WHERE senderKey = :senderKey
+          AND status != 'SELESAI'
+        ORDER BY timestamp DESC
+        LIMIT 1
+        """
+    )
+    suspend fun getLatestUnresolvedBySenderKey(senderKey: String): ImportantChatEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entity: ImportantChatEntity): Long
+
+    @Update
+    suspend fun update(entity: ImportantChatEntity)
+
+    @Query("UPDATE important_chats SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String)
+
+    @Query("DELETE FROM important_chats WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Database(
+    entities = [ReplyLogEntity::class, ImportantChatEntity::class],
+    version = 2,
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun replyLogDao(): ReplyLogDao
+    abstract fun importantChatDao(): ImportantChatDao
 
     companion object {
         @Volatile
         private var instance: AppDatabase? = null
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `important_chats` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `senderKey` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `senderName` TEXT NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `appLabel` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `originalMessage` TEXT NOT NULL,
+                        `botReply` TEXT NOT NULL,
+                        `messageCount` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_important_chats_senderKey` ON `important_chats` (`senderKey`)"
+                )
+            }
+        }
 
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
@@ -84,7 +173,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "balasai_logs.db"
-                ).fallbackToDestructiveMigration(dropAllTables = true).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
         }
     }

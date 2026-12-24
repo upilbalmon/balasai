@@ -266,7 +266,8 @@ class BalasAiGitHubSourceTest {
             customRulesFileEnabled = true,
             replyLength = ReplyLength.SHORT
         )
-        assertEquals(legacyExpected, actualWithoutGitHub)
+        assertTrue(actualWithoutGitHub.startsWith(legacyExpected))
+        assertTrue(actualWithoutGitHub.contains("[PRIORITAS 5 - PENANDA ADMIN (CHAT PENTING)]"))
 
         val ghContext = com.example.model.GitHubSelectedContext(
             rulesContent = "Aturan repo GitHub",
@@ -290,6 +291,7 @@ class BalasAiGitHubSourceTest {
         val idx5 = composedWithGitHub.indexOf("PRIORITAS 5 - SKILL RELEVAN (skills/)")
         val idx6 = composedWithGitHub.indexOf("PRIORITAS 6 - KNOWLEDGE RELEVAN (knowledge/)")
         val idx7 = composedWithGitHub.indexOf("PRIORITAS 7 - FORMAT BALASAN WHATSAPP")
+        val idx8 = composedWithGitHub.indexOf("PRIORITAS 8 - PENANDA ADMIN (CHAT PENTING)")
 
         assertTrue(idx1 in 0 until idx2)
         assertTrue(idx2 in 0 until idx3)
@@ -297,6 +299,7 @@ class BalasAiGitHubSourceTest {
         assertTrue(idx4 in 0 until idx5)
         assertTrue(idx5 in 0 until idx6)
         assertTrue(idx6 in 0 until idx7)
+        assertTrue(idx7 in 0 until idx8)
     }
 
     @Test

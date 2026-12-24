@@ -172,7 +172,108 @@ object OwnerHandoffDefaults {
     const val DEFAULT_PAUSE_MINUTES = 120
     val PAUSE_OPTIONS_MINUTES: List<Int> = listOf(30, 60, 120, 360)
     const val DEFAULT_TRIGGER_PHRASES =
-        "anak buah, anake sampean, sampean, owner, mpun dibeto, sudah saya bawa, sudah diantar"
+        "anak buah, anake sampean, sampean, owner, mpun dibeto, sudah saya bawa, sudah diantar, jadi po dreng, sudah jadi, tlng cekno, kecemplung, kena air"
     const val DEFAULT_REPLY_TEXT =
-        "Nggih Kak, pesannya kami teruskan ke owner, nanti dikonfirmasi langsung."
+        "Baik Kak, pesannya kami teruskan ke admin, nanti dikonfirmasi langsung."
 }
+
+enum class ImportantCategory(
+    val priority: Int,
+    val label: String,
+    val description: String,
+    val soundAlert: Boolean,
+    val pausesBotWhenEnabled: Boolean
+) {
+    MENDESAK(
+        priority = 1,
+        label = "Mendesak",
+        description = "kena air, baterai kembung, mati total yang mendesak, minta didahulukan",
+        soundAlert = true,
+        pausesBotWhenEnabled = false
+    ),
+    KOMPLAIN(
+        priority = 2,
+        label = "Komplain",
+        description = "komplain berat, garansi, refund, data hilang",
+        soundAlert = true,
+        pausesBotWhenEnabled = true
+    ),
+    UNIT_DI_KONTER(
+        priority = 3,
+        label = "Unit di Konter",
+        description = "HP sudah diantar atau diterima karyawan",
+        soundAlert = false,
+        pausesBotWhenEnabled = false
+    ),
+    CARI_ADMIN(
+        priority = 4,
+        label = "Cari Admin",
+        description = "mencari owner atau menagih janji",
+        soundAlert = false,
+        pausesBotWhenEnabled = true
+    ),
+    CEK_STATUS(
+        priority = 5,
+        label = "Cek Status",
+        description = "tanya HP sudah jadi atau belum",
+        soundAlert = false,
+        pausesBotWhenEnabled = false
+    ),
+    CEK_HARGA(
+        priority = 6,
+        label = "Cek Harga",
+        description = "harga atau stok tidak ada di data",
+        soundAlert = false,
+        pausesBotWhenEnabled = false
+    ),
+    INDEN_DP(
+        priority = 7,
+        label = "Inden / DP",
+        description = "pesan sparepart, inden, DP",
+        soundAlert = false,
+        pausesBotWhenEnabled = false
+    ),
+    PERSETUJUAN(
+        priority = 8,
+        label = "Persetujuan",
+        description = "setuju, batal, atau nego",
+        soundAlert = false,
+        pausesBotWhenEnabled = false
+    ),
+    ANTAR_JEMPUT(
+        priority = 9,
+        label = "Antar / Jemput",
+        description = "minta dijemput atau diantar",
+        soundAlert = false,
+        pausesBotWhenEnabled = false
+    ),
+    LAINNYA(
+        priority = 10,
+        label = "Lainnya",
+        description = "bot tidak yakin",
+        soundAlert = false,
+        pausesBotWhenEnabled = false
+    );
+
+    companion object {
+        fun fromName(raw: String?): ImportantCategory {
+            val clean = raw.orEmpty().trim().uppercase().replace(' ', '_').replace('-', '_')
+            return entries.firstOrNull { it.name == clean } ?: LAINNYA
+        }
+
+        fun higherPriority(first: ImportantCategory, second: ImportantCategory): ImportantCategory =
+            if (first.priority <= second.priority) first else second
+    }
+}
+
+enum class ImportantChatStatus(val label: String) {
+    BARU("Baru"),
+    DIPROSES("Diproses"),
+    SELESAI("Selesai");
+
+    companion object {
+        fun fromString(raw: String?): ImportantChatStatus =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: BARU
+    }
+}
+

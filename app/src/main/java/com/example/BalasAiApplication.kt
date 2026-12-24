@@ -13,11 +13,15 @@ import com.example.data.AppDatabase
 import com.example.data.AppPreferencesRepository
 import com.example.data.CustomRulesManager
 import com.example.data.GitHubSourceRepository
+import com.example.data.ImportantChatRepository
 import com.example.data.PromptContextSelector
 import com.example.data.ReplyLogEntity
 import com.example.data.ReplyLogRepository
 import com.example.data.SecureKeyStore
+import com.example.data.ServiceTicketDecision
+import com.example.data.ServiceTicketRepository
 import com.example.model.AppSettings
+import com.example.model.ImportantCategory
 import com.example.model.LogStatus
 import com.example.service.AiEndpointConfig
 import com.example.service.AutoReplyForegroundService
@@ -46,27 +50,31 @@ class AppContainer(context: Context) {
     val preferencesRepository = AppPreferencesRepository(appContext, secureKeyStore)
     private val database = AppDatabase.getInstance(appContext)
     val replyLogRepository = ReplyLogRepository(database.replyLogDao())
+    val importantChatRepository = ImportantChatRepository(database.importantChatDao())
     val gitHubSourceRepository = GitHubSourceRepository(appContext)
     val aiApiClient = AiApiClient()
     val filterEngine = MessageFilterEngine()
     val diagnosticsTracker = ListenerDiagnosticsTracker()
     val failoverExecutor = ReplyFailoverExecutor()
     val ownerHandoffManager = OwnerHandoffManager(appContext)
+    val serviceTicketRepository = ServiceTicketRepository(appContext)
 
     /**
-     * Menyusun system prompt akhir menggunakan data GitHub lokal (offline) bila diaktifkan
-     * serta memori percakapan singkat per pengirim.
+     * Menyusun system prompt akhir menggunakan data GitHub lokal (offline) bila diaktifkan,
+     * memori percakapan singkat per pengirim, dan konteks status servis terverifikasi bila ada.
      */
     fun buildComposedPrompt(
         settings: AppSettings,
         incomingMessage: String,
-        recentSentLogs: List<ReplyLogEntity> = emptyList()
+        recentSentLogs: List<ReplyLogEntity> = emptyList(),
+        serviceTicketContext: String = ""
     ): String {
         val conversationHistory = PromptContextSelector.formatConversationHistory(recentSentLogs)
         if (!settings.githubSourceEnabled) {
             return CustomRulesManager.composeFromSettings(
                 settings = settings,
-                conversationHistory = conversationHistory
+                conversationHistory = conversationHistory,
+                serviceTicketContext = serviceTicketContext
             )
         }
         val manifest = gitHubSourceRepository.loadManifest()
@@ -88,7 +96,8 @@ class AppContainer(context: Context) {
         return CustomRulesManager.composeFromSettings(
             settings = settings,
             githubContext = if (selected.hasAnyContent) selected else null,
-            conversationHistory = conversationHistory
+            conversationHistory = conversationHistory,
+            serviceTicketContext = serviceTicketContext
         )
     }
 
@@ -180,6 +189,60 @@ class AppContainer(context: Context) {
             return
         }
 
+        // Periksa kode servis SRV-... dari tickets.json sebelum memanggil AI
+        val ticketDecision = serviceTicketRepository.evaluateMessage(task.mergedMessage)
+        if (ticketDecision is ServiceTicketDecision.EscalateNoStatus) {
+            val safeText = ticketDecision.replyText
+            val sent = sendRemoteInput(appContext, replyAction, safeText)
+            if (sent) {
+                filterEngine.recordReplySent(task.packageName, task.senderName, safeText)
+                filterEngine.recordIncomingProcessed(task.packageName, task.senderName, task.latestMessage, task.latestTimestamp)
+            }
+            val upsert = importantChatRepository.recordOrMerge(
+                senderKey = handoffKey,
+                senderName = task.senderName,
+                packageName = task.packageName,
+                appLabel = task.appLabel,
+                category = ImportantCategory.CEK_STATUS,
+                summary = ticketDecision.summary,
+                incomingMessage = task.mergedMessage,
+                botReply = if (sent) safeText else ""
+            )
+            OwnerAlertNotifier.notifyOwnerHandoff(
+                context = appContext,
+                senderKey = handoffKey,
+                senderName = task.senderName,
+                incomingMessage = task.mergedMessage,
+                pauseMinutes = settings.ownerHandoffPauseMinutes,
+                category = upsert.mergedCategory,
+                chatId = upsert.id,
+                isPaused = ownerHandoffManager.isPaused(handoffKey),
+                messageCount = upsert.messageCount,
+                summary = upsert.summary
+            )
+            finalizeTaskLog(
+                task = task,
+                status = if (sent) LogStatus.SENT else LogStatus.FAILED,
+                replyMessage = if (sent) safeText else "",
+                providerName = "Tiket",
+                modelId = "tickets.json",
+                reason = ticketDecision.logReason
+            )
+            diagnosticsTracker.record(
+                stage = if (sent) DiagnosticStage.SENT else DiagnosticStage.ERROR,
+                detail = "${ticketDecision.logReason} (dicatat ke Chat Penting)",
+                packageName = task.packageName,
+                sender = task.senderName
+            )
+            return
+        }
+
+        val ticketPromptSection = when (ticketDecision) {
+            is ServiceTicketDecision.Found -> ticketDecision.promptSection
+            is ServiceTicketDecision.AskCode -> ticketDecision.promptSection
+            else -> ""
+        }
+
         val recentSentLogs = replyLogRepository.getRecentSentForSender(
             senderName = task.senderName,
             packageName = task.packageName
@@ -187,7 +250,8 @@ class AppContainer(context: Context) {
         val composedPrompt = buildComposedPrompt(
             settings = settings,
             incomingMessage = task.mergedMessage,
-            recentSentLogs = recentSentLogs
+            recentSentLogs = recentSentLogs,
+            serviceTicketContext = ticketPromptSection
         )
         val primaryEndpoint = AiEndpointConfig(
             apiKey = settings.apiKey,
@@ -250,10 +314,21 @@ class AppContainer(context: Context) {
         when (outcome) {
             is FailoverOutcome.Success -> {
                 val aiReply = outcome.reply
+                val parsed = OwnerHandoffManager.parseAndStripAiReply(aiReply.replyText)
+                var safeReplyText = parsed.cleanReply
+                    .ifBlank { settings.ownerHandoffReplyText }
+                    .let(OwnerHandoffManager::stripAdminTagsOnly)
+                    .ifBlank { settings.ownerHandoffReplyText }
+                if (ticketDecision is ServiceTicketDecision.Found &&
+                    !safeReplyText.contains(ticketDecision.trackingUrl, ignoreCase = true)
+                ) {
+                    safeReplyText = "$safeReplyText\n\nCek status servis: ${ticketDecision.trackingUrl}"
+                }
+
                 // Record both sent reply (echo shield) AND processed incoming text AFTER actual reply generation
-                filterEngine.recordReplySent(task.packageName, task.senderName, aiReply.replyText)
+                filterEngine.recordReplySent(task.packageName, task.senderName, safeReplyText)
                 filterEngine.recordIncomingProcessed(task.packageName, task.senderName, task.latestMessage, task.latestTimestamp)
-                val sent = sendRemoteInput(appContext, replyAction, aiReply.replyText)
+                val sent = sendRemoteInput(appContext, replyAction, safeReplyText)
                 val msgPrefix = if (task.messageCount > 1) {
                     "Gabungan ${task.messageCount} pesan$waitedLabel"
                 } else {
@@ -261,6 +336,53 @@ class AppContainer(context: Context) {
                 }
                 val backupNote = if (outcome.usedBackup) " · via cadangan" else ""
                 val fullReason = (msgPrefix + backupNote).trim()
+
+                // Pencatatan Chat Penting tetap berjalan walaupun sakelar jeda OFF
+                val phraseMatch = OwnerHandoffManager.findMatchingPhraseWithCategory(
+                    messageText = task.mergedMessage,
+                    rawPhrases = settings.ownerHandoffPhrases
+                )
+                val aiDetection = parsed.detection
+                val detectedCategory: ImportantCategory? = when {
+                    aiDetection != null && phraseMatch != null ->
+                        ImportantCategory.higherPriority(aiDetection.category, phraseMatch.category)
+                    aiDetection != null -> aiDetection.category
+                    phraseMatch != null -> phraseMatch.category
+                    else -> null
+                }
+                if (detectedCategory != null) {
+                    val summary = aiDetection?.summary?.takeIf { it.isNotBlank() }
+                        ?: phraseMatch?.let { "Frasa pemicu: ${it.phrase}" }
+                        ?: ""
+                    val shouldPause = settings.ownerHandoffEnabled &&
+                        (phraseMatch != null || detectedCategory.pausesBotWhenEnabled)
+                    if (shouldPause) {
+                        ownerHandoffManager.pauseSender(handoffKey, settings.ownerHandoffPauseMinutes)
+                    }
+                    val upsert = importantChatRepository.recordOrMerge(
+                        senderKey = handoffKey,
+                        senderName = task.senderName,
+                        packageName = task.packageName,
+                        appLabel = task.appLabel,
+                        category = detectedCategory,
+                        summary = summary,
+                        incomingMessage = task.mergedMessage,
+                        botReply = if (sent) safeReplyText else ""
+                    )
+                    OwnerAlertNotifier.notifyOwnerHandoff(
+                        context = appContext,
+                        senderKey = handoffKey,
+                        senderName = task.senderName,
+                        incomingMessage = task.mergedMessage,
+                        pauseMinutes = settings.ownerHandoffPauseMinutes,
+                        category = upsert.mergedCategory,
+                        chatId = upsert.id,
+                        isPaused = shouldPause || ownerHandoffManager.isPaused(handoffKey),
+                        messageCount = upsert.messageCount,
+                        summary = upsert.summary
+                    )
+                }
+
                 if (sent) {
                     diagnosticsTracker.record(
                         DiagnosticStage.SENT,
@@ -271,7 +393,7 @@ class AppContainer(context: Context) {
                     finalizeTaskLog(
                         task = task,
                         status = LogStatus.SENT,
-                        replyMessage = aiReply.replyText,
+                        replyMessage = safeReplyText,
                         providerName = aiReply.provider.shortName,
                         modelId = aiReply.modelId,
                         latencyMs = aiReply.latencyMs,
@@ -296,7 +418,7 @@ class AppContainer(context: Context) {
                     finalizeTaskLog(
                         task = task,
                         status = LogStatus.FAILED,
-                        replyMessage = aiReply.replyText,
+                        replyMessage = safeReplyText,
                         providerName = aiReply.provider.shortName,
                         modelId = aiReply.modelId,
                         latencyMs = aiReply.latencyMs,
@@ -328,12 +450,51 @@ class AppContainer(context: Context) {
                     modelId = failModel,
                     reason = outcome.finalErrorSummary + fallbackNote
                 )
-                OwnerAlertNotifier.notifyAllFailed(
-                    context = appContext,
-                    senderName = task.senderName,
-                    errorSummary = outcome.finalErrorSummary,
-                    isKeyOrQuotaIssue = outcome.isKeyOrQuotaIssue
+
+                // Cadangan deteksi frasa pemicu saat AI gagal
+                val phraseMatch = OwnerHandoffManager.findMatchingPhraseWithCategory(
+                    messageText = task.mergedMessage,
+                    rawPhrases = settings.ownerHandoffPhrases
                 )
+                if (phraseMatch != null) {
+                    val shouldPause = settings.ownerHandoffEnabled
+                    if (shouldPause) {
+                        ownerHandoffManager.pauseSender(handoffKey, settings.ownerHandoffPauseMinutes)
+                    }
+                    val upsert = importantChatRepository.recordOrMerge(
+                        senderKey = handoffKey,
+                        senderName = task.senderName,
+                        packageName = task.packageName,
+                        appLabel = task.appLabel,
+                        category = phraseMatch.category,
+                        summary = "AI gagal membalas · frasa: ${phraseMatch.phrase}",
+                        incomingMessage = task.mergedMessage,
+                        botReply = if (outcome.fallbackStatus == FallbackStatus.SENT) {
+                            ReplyFailoverExecutor.FALLBACK_REPLY_TEXT
+                        } else {
+                            ""
+                        }
+                    )
+                    OwnerAlertNotifier.notifyOwnerHandoff(
+                        context = appContext,
+                        senderKey = handoffKey,
+                        senderName = task.senderName,
+                        incomingMessage = task.mergedMessage,
+                        pauseMinutes = settings.ownerHandoffPauseMinutes,
+                        category = upsert.mergedCategory,
+                        chatId = upsert.id,
+                        isPaused = shouldPause || ownerHandoffManager.isPaused(handoffKey),
+                        messageCount = upsert.messageCount,
+                        summary = upsert.summary
+                    )
+                } else {
+                    OwnerAlertNotifier.notifyAllFailed(
+                        context = appContext,
+                        senderName = task.senderName,
+                        errorSummary = outcome.finalErrorSummary,
+                        isKeyOrQuotaIssue = outcome.isKeyOrQuotaIssue
+                    )
+                }
             }
         }
     }
@@ -406,13 +567,15 @@ class AppContainer(context: Context) {
         action: Notification.Action,
         replyText: String
     ): Boolean {
+        val sanitized = OwnerHandoffManager.stripAdminTagsOnly(replyText)
+        if (sanitized.isBlank()) return false
         val remoteInputs = action.remoteInputs ?: return false
         val pendingIntent = action.actionIntent ?: return false
         return try {
             val fillInIntent = Intent()
             val bundle = Bundle()
             for (input: RemoteInput in remoteInputs) {
-                bundle.putCharSequence(input.resultKey, replyText)
+                bundle.putCharSequence(input.resultKey, sanitized)
             }
             RemoteInput.addResultsToIntent(remoteInputs, fillInIntent, bundle)
             pendingIntent.send(context, 0, fillInIntent)

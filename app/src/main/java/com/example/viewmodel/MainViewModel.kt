@@ -7,23 +7,32 @@ import androidx.lifecycle.viewModelScope
 import com.example.BalasAiApplication
 import com.example.data.AiProviderDetector
 import com.example.data.CustomRulesManager
+import com.example.data.ImportantChatEntity
 import com.example.data.ReplyLogEntity
+import com.example.data.ServiceTicketDecision
 import com.example.model.AiModelOption
 import com.example.model.AiProvider
 import com.example.model.AppSettings
 import com.example.model.GitHubSourceCategory
 import com.example.model.GitHubSourceManifest
 import com.example.model.GitHubSyncUiState
+import com.example.model.ImportantCategory
+import com.example.model.ImportantChatStatus
 import com.example.model.LogStatus
 import com.example.model.ReplyLength
 import com.example.service.AutoReplyForegroundService
 import com.example.service.BatteryOptimizationHelper
 import com.example.service.DiagnosticCounters
 import com.example.service.DiagnosticEvent
+import com.example.service.DiagnosticStage
 import com.example.service.MessageFilterEngine
+import com.example.service.OwnerAlertNotifier
+import com.example.service.OwnerHandoffManager
 import com.example.service.PendingQueueItem
 import com.example.service.ReplyFailoverExecutor
 import com.example.service.WhatsAppNotificationListenerService
+import android.app.NotificationManager
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -78,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as BalasAiApplication).container
     private val prefsRepo = container.preferencesRepository
     private val logRepo = container.replyLogRepository
+    private val importantChatRepo = container.importantChatRepository
     private val aiClient = container.aiApiClient
     private val gitHubRepo = container.gitHubSourceRepository
 
@@ -130,6 +140,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val allImportantChats: StateFlow<List<ImportantChatEntity>> = importantChatRepo.allChats
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val unresolvedImportantCount: StateFlow<Int> = importantChatRepo.unresolvedCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val pausedSenderKeys: StateFlow<Set<String>> = container.ownerHandoffManager.pausedKeysFlow
+
+    private val _importantStatusFilter = MutableStateFlow<ImportantChatStatus?>(null)
+    val importantStatusFilter: StateFlow<ImportantChatStatus?> = _importantStatusFilter.asStateFlow()
+
+    private val _importantCategoryFilter = MutableStateFlow<ImportantCategory?>(null)
+    val importantCategoryFilter: StateFlow<ImportantCategory?> = _importantCategoryFilter.asStateFlow()
+
+    val filteredImportantChats: StateFlow<List<ImportantChatEntity>> = combine(
+        allImportantChats,
+        _importantStatusFilter,
+        _importantCategoryFilter
+    ) { chats, statusFilter, categoryFilter ->
+        chats.filter { chat ->
+            val matchesStatus = statusFilter == null ||
+                ImportantChatStatus.fromString(chat.status) == statusFilter
+            val matchesCategory = categoryFilter == null ||
+                ImportantCategory.fromName(chat.category) == categoryFilter
+            matchesStatus && matchesCategory
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _pendingOpenImportantChatId = MutableStateFlow<Long?>(null)
+    val pendingOpenImportantChatId: StateFlow<Long?> = _pendingOpenImportantChatId.asStateFlow()
+
     private val _modelFetchState = MutableStateFlow(ModelFetchUiState())
     val modelFetchState: StateFlow<ModelFetchUiState> = _modelFetchState.asStateFlow()
 
@@ -164,6 +205,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAppResumed() {
         refreshSystemStatuses()
+        container.ownerHandoffManager.pausedSenderKeys()
         if (_isNotificationAccessGranted.value && !isServiceConnected.value) {
             WhatsAppNotificationListenerService.requestRebindService(
                 getApplication(),
@@ -574,6 +616,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = "Pengaturan Serahkan ke owner disimpan."
     }
 
+    fun setImportantStatusFilter(status: ImportantChatStatus?) {
+        _importantStatusFilter.value = status
+    }
+
+    fun setImportantCategoryFilter(category: ImportantCategory?) {
+        _importantCategoryFilter.value = category
+    }
+
+    fun updateImportantChatStatus(id: Long, status: ImportantChatStatus) {
+        viewModelScope.launch {
+            importantChatRepo.updateStatus(id, status)
+            _toastMessage.value = "Status diubah menjadi ${status.label}."
+        }
+    }
+
+    fun deleteImportantChat(id: Long) {
+        viewModelScope.launch {
+            importantChatRepo.deleteById(id)
+            _toastMessage.value = "Chat penting dihapus."
+        }
+    }
+
+    fun resumeBotForSender(senderKey: String, senderName: String = "") {
+        container.ownerHandoffManager.resumeSender(senderKey)
+        val notifId = OwnerAlertNotifier.notificationIdForSender(senderKey)
+        val manager = getApplication<Application>()
+            .getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        manager?.cancel(notifId)
+        container.diagnosticsTracker.record(
+            DiagnosticStage.FGS,
+            "Bot diaktifkan lagi dari halaman Chat Penting",
+            sender = senderName.ifBlank { senderKey.substringAfter('|', "") }
+        )
+        _toastMessage.value = "Bot diaktifkan lagi untuk pengirim ini."
+    }
+
+    fun requestOpenImportantChat(chatId: Long) {
+        if (chatId > 0L) {
+            _pendingOpenImportantChatId.value = chatId
+        }
+    }
+
+    fun consumePendingOpenImportantChat() {
+        _pendingOpenImportantChatId.value = null
+    }
+
     fun setLogFilter(filter: LogFilter) {
         _logFilter.value = filter
     }
@@ -614,8 +702,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             _simulatorState.value = SimulatorUiState.Loading(current.detectedProvider.displayName)
+            val ticketDecision = container.serviceTicketRepository.evaluateMessage(cleanMsg)
+            if (ticketDecision is ServiceTicketDecision.EscalateNoStatus) {
+                _simulatorState.value = SimulatorUiState.Success(
+                    reply = ticketDecision.replyText,
+                    latencyMs = 1L,
+                    modelId = "tickets.json"
+                )
+                logRepo.insert(
+                    ReplyLogEntity(
+                        packageName = MessageFilterEngine.PKG_WHATSAPP,
+                        appLabel = "Simulasi WA",
+                        senderName = cleanSender,
+                        incomingMessage = cleanMsg,
+                        replyMessage = ticketDecision.replyText,
+                        providerName = "Tiket",
+                        modelId = "tickets.json",
+                        status = LogStatus.SENT.name,
+                        reason = ticketDecision.logReason,
+                        latencyMs = 1L,
+                        isSimulated = true
+                    )
+                )
+                return@launch
+            }
+            val ticketPrompt = when (ticketDecision) {
+                is ServiceTicketDecision.Found -> ticketDecision.promptSection
+                is ServiceTicketDecision.AskCode -> ticketDecision.promptSection
+                else -> ""
+            }
             val composedPrompt = withContext(Dispatchers.IO) {
-                container.buildComposedPrompt(current, cleanMsg)
+                container.buildComposedPrompt(
+                    settings = current,
+                    incomingMessage = cleanMsg,
+                    serviceTicketContext = ticketPrompt
+                )
             }
             val result = aiClient.generateReply(
                 rawApiKey = current.apiKey,
@@ -628,8 +749,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 systemPromptAlreadyComposed = true
             )
             result.onSuccess { res ->
+                var cleanSimReply = OwnerHandoffManager.parseAndStripAiReply(res.replyText)
+                    .cleanReply
+                    .ifBlank { current.ownerHandoffReplyText }
+                    .let(OwnerHandoffManager::stripAdminTagsOnly)
+                if (ticketDecision is ServiceTicketDecision.Found &&
+                    !cleanSimReply.contains(ticketDecision.trackingUrl, ignoreCase = true)
+                ) {
+                    cleanSimReply = "$cleanSimReply\n\nCek status servis: ${ticketDecision.trackingUrl}"
+                }
                 _simulatorState.value = SimulatorUiState.Success(
-                    reply = res.replyText,
+                    reply = cleanSimReply,
                     latencyMs = res.latencyMs,
                     modelId = res.modelId
                 )
@@ -639,7 +769,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         appLabel = "Simulasi WA",
                         senderName = cleanSender,
                         incomingMessage = cleanMsg,
-                        replyMessage = res.replyText,
+                        replyMessage = cleanSimReply,
                         providerName = res.provider.shortName,
                         modelId = res.modelId,
                         status = LogStatus.SENT.name,

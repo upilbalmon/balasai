@@ -41,11 +41,11 @@ class OwnerHandoffTest {
         assertFalse(repo1.settings.value.ownerHandoffEnabled)
         assertEquals(120, repo1.settings.value.ownerHandoffPauseMinutes)
         assertEquals(
-            "anak buah, anake sampean, sampean, owner, mpun dibeto, sudah saya bawa, sudah diantar",
+            "anak buah, anake sampean, sampean, owner, mpun dibeto, sudah saya bawa, sudah diantar, jadi po dreng, sudah jadi, tlng cekno, kecemplung, kena air",
             repo1.settings.value.ownerHandoffPhrases
         )
         assertEquals(
-            "Nggih Kak, pesannya kami teruskan ke owner, nanti dikonfirmasi langsung.",
+            "Baik Kak, pesannya kami teruskan ke admin, nanti dikonfirmasi langsung.",
             repo1.settings.value.ownerHandoffReplyText
         )
 
@@ -62,15 +62,23 @@ class OwnerHandoffTest {
     }
 
     @Test
-    fun findMatchingPhrase_matchesDefaultPhrasesCaseInsensitively() {
+    fun findMatchingPhrase_matchesWholeWordsOnlyAndRejectsSubstrings() {
         val phrases = OwnerHandoffDefaults.DEFAULT_TRIGGER_PHRASES
 
         assertEquals("mpun dibeto", OwnerHandoffManager.findMatchingPhrase("HP ne MPUN   DIBETO nggih", phrases))
-        assertEquals("owner", OwnerHandoffManager.findMatchingPhrase("Mau ketemu Owner langsung", phrases))
-        assertEquals("anak buah", OwnerHandoffManager.findMatchingPhrase("Sudah dititip ke anak buah", phrases))
+        assertEquals("owner", OwnerHandoffManager.findMatchingPhrase("Mau ketemu Owner langsung?", phrases))
+        assertEquals("anak buah", OwnerHandoffManager.findMatchingPhrase("Sudah dititip ke anak buah.", phrases))
         assertEquals("sudah saya bawa", OwnerHandoffManager.findMatchingPhrase("Nota sudah saya bawa kak", phrases))
         assertEquals("sudah diantar", OwnerHandoffManager.findMatchingPhrase("Barang sudah diantar ya", phrases))
+        assertEquals("jadi po dreng", OwnerHandoffManager.findMatchingPhrase("HP ku jadi po dreng mas?", phrases))
+        assertEquals("sudah jadi", OwnerHandoffManager.findMatchingPhrase("Servisnya sudah jadi belum?", phrases))
+        assertEquals("tlng cekno", OwnerHandoffManager.findMatchingPhrase("tlng cekno LCD nya", phrases))
         assertNotNull(OwnerHandoffManager.findMatchingPhrase("Anake sampean di toko?", phrases))
+
+        // Substring bukan kata utuh harus ditolak
+        assertNull(OwnerHandoffManager.findMatchingPhrase("Ini downer atau bukan?", phrases))
+        assertNull(OwnerHandoffManager.findMatchingPhrase("xownerx tidak cocok", phrases))
+        assertNull(OwnerHandoffManager.findMatchingPhrase("disampeankan dulu", phrases))
         assertNull(OwnerHandoffManager.findMatchingPhrase("Harga LCD Oppo A15 berapa kak?", phrases))
     }
 

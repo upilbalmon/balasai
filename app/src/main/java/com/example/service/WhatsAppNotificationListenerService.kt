@@ -12,6 +12,8 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import com.example.BalasAiApplication
 import com.example.data.ReplyLogEntity
+import com.example.data.ServiceTicketRepository
+import com.example.model.ImportantCategory
 import com.example.model.LogStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -154,6 +156,32 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                     sender = extracted.senderName
                 )
                 serviceScope.launch {
+                    val followUpMatch = OwnerHandoffManager.findMatchingPhraseWithCategory(
+                        messageText = extracted.messageText,
+                        rawPhrases = settings.ownerHandoffPhrases
+                    )
+                    val upsert = container.importantChatRepository.recordOrMerge(
+                        senderKey = handoffKey,
+                        senderName = extracted.senderName,
+                        packageName = pkg,
+                        appLabel = MessageFilterEngine.appLabelFor(pkg),
+                        category = followUpMatch?.category ?: ImportantCategory.CARI_ADMIN,
+                        summary = followUpMatch?.let { "Pesan lanjutan · frasa: ${it.phrase}" } ?: "",
+                        incomingMessage = extracted.messageText,
+                        botReply = ""
+                    )
+                    OwnerAlertNotifier.notifyOwnerHandoff(
+                        context = applicationContext,
+                        senderKey = handoffKey,
+                        senderName = extracted.senderName,
+                        incomingMessage = extracted.messageText,
+                        pauseMinutes = remMin.coerceAtLeast(1),
+                        category = upsert.mergedCategory,
+                        chatId = upsert.id,
+                        isPaused = true,
+                        messageCount = upsert.messageCount,
+                        summary = upsert.summary
+                    )
                     container.replyLogRepository.insert(
                         ReplyLogEntity(
                             packageName = pkg,
@@ -170,11 +198,19 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                 return
             }
 
-            val matchedPhrase = OwnerHandoffManager.findMatchingPhrase(
+            val rawPhraseMatch = OwnerHandoffManager.findMatchingPhraseWithCategory(
                 messageText = extracted.messageText,
                 rawPhrases = settings.ownerHandoffPhrases
             )
-            if (matchedPhrase != null) {
+            val hasServiceCode = ServiceTicketRepository.extractServiceCodes(extracted.messageText).isNotEmpty()
+            val phraseMatch = if (hasServiceCode && rawPhraseMatch?.category == ImportantCategory.CEK_STATUS) {
+                null
+            } else {
+                rawPhraseMatch
+            }
+            if (phraseMatch != null) {
+                val matchedPhrase = phraseMatch.phrase
+                val matchedCategory = phraseMatch.category
                 val pauseMinutes = settings.ownerHandoffPauseMinutes
                 val fixedReply = settings.ownerHandoffReplyText
                 container.ownerHandoffManager.pauseSender(handoffKey, pauseMinutes)
@@ -211,7 +247,7 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                     )
                     diag.record(
                         DiagnosticStage.SENT,
-                        "Serahkan ke owner (frasa: \"$matchedPhrase\", jeda $pauseMinutes mnt)",
+                        "Serahkan ke owner [${matchedCategory.name}] (frasa: \"$matchedPhrase\", jeda $pauseMinutes mnt)",
                         packageName = pkg,
                         sender = extracted.senderName
                     )
@@ -224,15 +260,29 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
                     )
                 }
 
-                OwnerAlertNotifier.notifyOwnerHandoff(
-                    context = applicationContext,
-                    senderKey = handoffKey,
-                    senderName = extracted.senderName,
-                    incomingMessage = extracted.messageText,
-                    pauseMinutes = pauseMinutes
-                )
-
                 serviceScope.launch {
+                    val upsert = container.importantChatRepository.recordOrMerge(
+                        senderKey = handoffKey,
+                        senderName = extracted.senderName,
+                        packageName = pkg,
+                        appLabel = MessageFilterEngine.appLabelFor(pkg),
+                        category = matchedCategory,
+                        summary = "Frasa pemicu: $matchedPhrase",
+                        incomingMessage = extracted.messageText,
+                        botReply = if (sent) fixedReply else ""
+                    )
+                    OwnerAlertNotifier.notifyOwnerHandoff(
+                        context = applicationContext,
+                        senderKey = handoffKey,
+                        senderName = extracted.senderName,
+                        incomingMessage = extracted.messageText,
+                        pauseMinutes = pauseMinutes,
+                        category = upsert.mergedCategory,
+                        chatId = upsert.id,
+                        isPaused = true,
+                        messageCount = upsert.messageCount,
+                        summary = upsert.summary
+                    )
                     container.replyLogRepository.insert(
                         ReplyLogEntity(
                             packageName = pkg,

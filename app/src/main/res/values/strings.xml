@@ -4,6 +4,7 @@
 
     <!-- Navigation -->
     <string name="nav_status">Status</string>
+    <string name="nav_important">Chat Penting</string>
     <string name="nav_history">Riwayat</string>
     <string name="nav_settings">Pengaturan</string>
 

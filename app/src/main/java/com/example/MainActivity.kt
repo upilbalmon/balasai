@@ -39,7 +39,11 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.filled.MarkChatUnread
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -73,7 +77,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.service.BatteryOptimizationHelper
+import com.example.service.OwnerAlertNotifier
 import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.ImportantChatScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SimulatorBottomSheet
 import com.example.ui.screens.StatusScreen
@@ -92,6 +98,12 @@ enum class NavTab(
         Icons.Outlined.Dashboard,
         "nav_tab_status"
     ),
+    IMPORTANT(
+        R.string.nav_important,
+        Icons.Filled.MarkChatUnread,
+        Icons.Outlined.MarkChatUnread,
+        "nav_tab_important"
+    ),
     HISTORY(
         R.string.nav_history,
         Icons.Filled.History,
@@ -109,24 +121,59 @@ enum class NavTab(
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val openImportantTabSignal = mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNavigationIntent(intent)
         setContent {
             BalasAiTheme {
-                BalasAiApp(viewModel = viewModel)
+                BalasAiApp(
+                    viewModel = viewModel,
+                    openImportantTabSignal = openImportantTabSignal.value
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNavigationIntent(intent)
+    }
+
+    private fun handleNavigationIntent(intent: Intent?) {
+        if (intent == null) return
+        val targetTab = intent.getStringExtra(OwnerAlertNotifier.EXTRA_OPEN_TAB)
+        val chatId = intent.getLongExtra(OwnerAlertNotifier.EXTRA_OPEN_IMPORTANT_CHAT_ID, 0L)
+        if (targetTab == OwnerAlertNotifier.TAB_IMPORTANT || chatId > 0L) {
+            if (chatId > 0L) {
+                viewModel.requestOpenImportantChat(chatId)
+            }
+            openImportantTabSignal.value++
+            intent.removeExtra(OwnerAlertNotifier.EXTRA_OPEN_TAB)
+            intent.removeExtra(OwnerAlertNotifier.EXTRA_OPEN_IMPORTANT_CHAT_ID)
         }
     }
 }
 
 @Composable
-private fun BalasAiApp(viewModel: MainViewModel) {
+private fun BalasAiApp(
+    viewModel: MainViewModel,
+    openImportantTabSignal: Int
+) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val allLogs by viewModel.allLogs.collectAsStateWithLifecycle()
     val filteredLogs by viewModel.filteredLogs.collectAsStateWithLifecycle()
+    val allImportantChats by viewModel.allImportantChats.collectAsStateWithLifecycle()
+    val filteredImportantChats by viewModel.filteredImportantChats.collectAsStateWithLifecycle()
+    val unresolvedImportantCount by viewModel.unresolvedImportantCount.collectAsStateWithLifecycle()
+    val pausedSenderKeys by viewModel.pausedSenderKeys.collectAsStateWithLifecycle()
+    val importantStatusFilter by viewModel.importantStatusFilter.collectAsStateWithLifecycle()
+    val importantCategoryFilter by viewModel.importantCategoryFilter.collectAsStateWithLifecycle()
+    val pendingOpenImportantChatId by viewModel.pendingOpenImportantChatId.collectAsStateWithLifecycle()
     val activeQueue by viewModel.activeQueue.collectAsStateWithLifecycle()
     val todayStats by viewModel.todayStats.collectAsStateWithLifecycle()
     val logFilter by viewModel.logFilter.collectAsStateWithLifecycle()
@@ -151,6 +198,12 @@ private fun BalasAiApp(viewModel: MainViewModel) {
     var askedExactAlarm by rememberSaveable { mutableStateOf(false) }
     var askedBatteryOpt by rememberSaveable { mutableStateOf(false) }
     val currentSettings by rememberUpdatedState(settings)
+
+    LaunchedEffect(openImportantTabSignal) {
+        if (openImportantTabSignal > 0) {
+            currentTab = NavTab.IMPORTANT
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -254,9 +307,10 @@ private fun BalasAiApp(viewModel: MainViewModel) {
                                     selected = selected,
                                     onClick = { currentTab = tab },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(tab.labelRes)
+                                        NavTabIcon(
+                                            tab = tab,
+                                            selected = selected,
+                                            unresolvedImportantCount = unresolvedImportantCount
                                         )
                                     },
                                     label = { Text(stringResource(tab.labelRes)) },
@@ -285,9 +339,10 @@ private fun BalasAiApp(viewModel: MainViewModel) {
                                     selected = selected,
                                     onClick = { currentTab = tab },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(tab.labelRes)
+                                        NavTabIcon(
+                                            tab = tab,
+                                            selected = selected,
+                                            unresolvedImportantCount = unresolvedImportantCount
                                         )
                                     },
                                     label = { Text(stringResource(tab.labelRes)) },
@@ -337,6 +392,23 @@ private fun BalasAiApp(viewModel: MainViewModel) {
                                     },
                                     onOpenSettings = { currentTab = NavTab.SETTINGS },
                                     onOpenSimulator = { showSimulator = true }
+                                )
+
+                                NavTab.IMPORTANT -> ImportantChatScreen(
+                                    chats = filteredImportantChats,
+                                    allChats = allImportantChats,
+                                    unresolvedCount = unresolvedImportantCount,
+                                    pausedSenderKeys = pausedSenderKeys,
+                                    selectedStatus = importantStatusFilter,
+                                    selectedCategory = importantCategoryFilter,
+                                    pendingOpenChatId = pendingOpenImportantChatId,
+                                    onSelectStatus = viewModel::setImportantStatusFilter,
+                                    onSelectCategory = viewModel::setImportantCategoryFilter,
+                                    onUpdateStatus = viewModel::updateImportantChatStatus,
+                                    onDelete = viewModel::deleteImportantChat,
+                                    onResumeBot = viewModel::resumeBotForSender,
+                                    onConsumePendingOpenChat = viewModel::consumePendingOpenImportantChat,
+                                    onInfoMessage = viewModel::showInfoToast
                                 )
 
                                 NavTab.HISTORY -> HistoryScreen(
@@ -405,3 +477,34 @@ private fun BalasAiApp(viewModel: MainViewModel) {
         }
     }
 }
+
+@Composable
+private fun NavTabIcon(
+    tab: NavTab,
+    selected: Boolean,
+    unresolvedImportantCount: Int
+) {
+    val iconVector = if (selected) tab.selectedIcon else tab.unselectedIcon
+    val description = stringResource(tab.labelRes)
+    if (tab == NavTab.IMPORTANT && unresolvedImportantCount > 0) {
+        val badgeText = if (unresolvedImportantCount > 99) "99+" else unresolvedImportantCount.toString()
+        BadgedBox(
+            badge = {
+                Badge(modifier = Modifier.testTag("nav_important_badge")) {
+                    Text(badgeText)
+                }
+            }
+        ) {
+            Icon(
+                imageVector = iconVector,
+                contentDescription = description
+            )
+        }
+    } else {
+        Icon(
+            imageVector = iconVector,
+            contentDescription = description
+        )
+    }
+}
+

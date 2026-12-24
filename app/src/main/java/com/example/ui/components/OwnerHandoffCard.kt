@@ -146,7 +146,7 @@ fun OwnerHandoffCard(
         }
 
         Text(
-            text = "Saat OFF, semua jeda owner yang sedang aktif otomatis dihapus dan pesan kembali diproses AI seperti biasa.",
+            text = "Frasa dicocokkan sebagai kata utuh (juga cadangan saat AI gagal). Jeda otomatis berlaku untuk frasa pemicu, KOMPLAIN, dan CARI_ADMIN. Pencatatan Chat Penting tetap jalan walau sakelar OFF; saat OFF semua jeda aktif dihapus.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
