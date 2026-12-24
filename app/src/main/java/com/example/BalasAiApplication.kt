@@ -19,18 +19,24 @@ import com.example.data.ReplyLogRepository
 import com.example.data.SecureKeyStore
 import com.example.model.AppSettings
 import com.example.model.LogStatus
+import com.example.service.AiEndpointConfig
 import com.example.service.AutoReplyForegroundService
 import com.example.service.DiagnosticStage
+import com.example.service.FailoverOutcome
+import com.example.service.FallbackStatus
 import com.example.service.ListenerDiagnosticsTracker
 import com.example.service.MessageFilterEngine
+import com.example.service.OwnerAlertNotifier
+import com.example.service.OwnerHandoffManager
 import com.example.service.QueuedReplyTask
+import com.example.service.ReplyFailoverExecutor
 import com.example.service.ReplyQueueScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-private const val DISPATCH_WAKE_LOCK_MS = 90_000L
+private const val DISPATCH_WAKE_LOCK_MS = 300_000L
 
 class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
@@ -44,6 +50,8 @@ class AppContainer(context: Context) {
     val aiApiClient = AiApiClient()
     val filterEngine = MessageFilterEngine()
     val diagnosticsTracker = ListenerDiagnosticsTracker()
+    val failoverExecutor = ReplyFailoverExecutor()
+    val ownerHandoffManager = OwnerHandoffManager(appContext)
 
     /**
      * Menyusun system prompt akhir menggunakan data GitHub lokal (offline) bila diaktifkan
@@ -125,6 +133,22 @@ class AppContainer(context: Context) {
             return
         }
 
+        val handoffKey = OwnerHandoffManager.buildSenderKey(task.packageName, task.senderName)
+        if (settings.ownerHandoffEnabled && ownerHandoffManager.isPaused(handoffKey)) {
+            finalizeTaskLog(
+                task = task,
+                status = LogStatus.SKIPPED,
+                reason = "Dibatalkan karena pengirim diserahkan ke owner."
+            )
+            diagnosticsTracker.record(
+                DiagnosticStage.FILTER_SKIP,
+                "Dibatalkan saat kirim: pengirim dijeda untuk owner",
+                packageName = task.packageName,
+                sender = task.senderName
+            )
+            return
+        }
+
         if (!settings.isConfigured) {
             finalizeTaskLog(
                 task = task,
@@ -165,75 +189,152 @@ class AppContainer(context: Context) {
             incomingMessage = task.mergedMessage,
             recentSentLogs = recentSentLogs
         )
-        val result = aiApiClient.generateReply(
-            rawApiKey = settings.apiKey,
+        val primaryEndpoint = AiEndpointConfig(
+            apiKey = settings.apiKey,
             provider = settings.detectedProvider,
-            modelId = settings.selectedModel,
-            systemPrompt = composedPrompt,
-            senderName = task.senderName,
-            incomingMessage = task.mergedMessage,
-            replyLength = settings.replyLength,
-            systemPromptAlreadyComposed = true
+            modelId = settings.selectedModel
+        )
+        val backupEndpoint = if (settings.hasBackupConfigured) {
+            AiEndpointConfig(
+                apiKey = settings.backupApiKey,
+                provider = settings.backupProvider,
+                modelId = settings.backupModel
+            )
+        } else {
+            null
+        }
+        val senderKey = "${task.packageName}|${task.senderName}"
+
+        val outcome = failoverExecutor.execute(
+            senderKey = senderKey,
+            primary = primaryEndpoint,
+            backup = backupEndpoint,
+            isAutoReplyEnabled = { preferencesRepository.settings.value.isEnabled },
+            invokeAi = { endpoint ->
+                aiApiClient.generateReply(
+                    rawApiKey = endpoint.apiKey,
+                    provider = endpoint.provider,
+                    modelId = endpoint.modelId,
+                    systemPrompt = composedPrompt,
+                    senderName = task.senderName,
+                    incomingMessage = task.mergedMessage,
+                    replyLength = settings.replyLength,
+                    systemPromptAlreadyComposed = true
+                )
+            },
+            sendFallbackToCustomer = {
+                val sentFallback = sendRemoteInput(
+                    appContext,
+                    replyAction,
+                    ReplyFailoverExecutor.FALLBACK_REPLY_TEXT
+                )
+                if (sentFallback) {
+                    filterEngine.recordReplySent(
+                        task.packageName,
+                        task.senderName,
+                        ReplyFailoverExecutor.FALLBACK_REPLY_TEXT
+                    )
+                }
+                sentFallback
+            },
+            onDiagnostic = { stage, detail ->
+                diagnosticsTracker.record(
+                    stage = stage,
+                    detail = detail,
+                    packageName = task.packageName,
+                    sender = task.senderName
+                )
+            }
         )
 
-        result.onSuccess { aiReply ->
-            // Record both sent reply (echo shield) AND processed incoming text AFTER actual reply generation
-            filterEngine.recordReplySent(task.packageName, task.senderName, aiReply.replyText)
-            filterEngine.recordIncomingProcessed(task.packageName, task.senderName, task.latestMessage, task.latestTimestamp)
-            val sent = sendRemoteInput(appContext, replyAction, aiReply.replyText)
-            val msgPrefix = if (task.messageCount > 1) {
-                "Gabungan ${task.messageCount} pesan$waitedLabel"
-            } else {
-                waitedLabel.removePrefix(" · ")
+        when (outcome) {
+            is FailoverOutcome.Success -> {
+                val aiReply = outcome.reply
+                // Record both sent reply (echo shield) AND processed incoming text AFTER actual reply generation
+                filterEngine.recordReplySent(task.packageName, task.senderName, aiReply.replyText)
+                filterEngine.recordIncomingProcessed(task.packageName, task.senderName, task.latestMessage, task.latestTimestamp)
+                val sent = sendRemoteInput(appContext, replyAction, aiReply.replyText)
+                val msgPrefix = if (task.messageCount > 1) {
+                    "Gabungan ${task.messageCount} pesan$waitedLabel"
+                } else {
+                    waitedLabel.removePrefix(" · ")
+                }
+                val backupNote = if (outcome.usedBackup) " · via cadangan" else ""
+                val fullReason = (msgPrefix + backupNote).trim()
+                if (sent) {
+                    diagnosticsTracker.record(
+                        DiagnosticStage.SENT,
+                        "Terkirim via ${aiReply.provider.shortName} (${aiReply.latencyMs} ms$waitedLabel$backupNote)",
+                        packageName = task.packageName,
+                        sender = task.senderName
+                    )
+                    finalizeTaskLog(
+                        task = task,
+                        status = LogStatus.SENT,
+                        replyMessage = aiReply.replyText,
+                        providerName = aiReply.provider.shortName,
+                        modelId = aiReply.modelId,
+                        latencyMs = aiReply.latencyMs,
+                        reason = fullReason
+                    )
+                    if (outcome.usedBackup && backupEndpoint != null) {
+                        OwnerAlertNotifier.notifyBackupUsed(
+                            context = appContext,
+                            senderName = task.senderName,
+                            primaryProvider = primaryEndpoint.provider,
+                            backupProvider = backupEndpoint.provider,
+                            isKeyOrQuotaIssue = outcome.primaryKeyOrQuotaIssue
+                        )
+                    }
+                } else {
+                    diagnosticsTracker.record(
+                        DiagnosticStage.ERROR,
+                        "PendingIntent RemoteInput gagal terkirim",
+                        packageName = task.packageName,
+                        sender = task.senderName
+                    )
+                    finalizeTaskLog(
+                        task = task,
+                        status = LogStatus.FAILED,
+                        replyMessage = aiReply.replyText,
+                        providerName = aiReply.provider.shortName,
+                        modelId = aiReply.modelId,
+                        latencyMs = aiReply.latencyMs,
+                        reason = "Gagal mengirim balasan melalui PendingIntent RemoteInput."
+                    )
+                }
             }
-            if (sent) {
-                diagnosticsTracker.record(
-                    DiagnosticStage.SENT,
-                    "Terkirim via ${aiReply.provider.shortName} (${aiReply.latencyMs} ms$waitedLabel)",
-                    packageName = task.packageName,
-                    sender = task.senderName
-                )
+
+            FailoverOutcome.CancelledByUser -> {
                 finalizeTaskLog(
                     task = task,
-                    status = LogStatus.SENT,
-                    replyMessage = aiReply.replyText,
-                    providerName = aiReply.provider.shortName,
-                    modelId = aiReply.modelId,
-                    latencyMs = aiReply.latencyMs,
-                    reason = msgPrefix
+                    status = LogStatus.SKIPPED,
+                    reason = "Dibatalkan karena auto-responder dimatikan saat menunggu percobaan ulang."
                 )
-            } else {
-                diagnosticsTracker.record(
-                    DiagnosticStage.ERROR,
-                    "PendingIntent RemoteInput gagal terkirim",
-                    packageName = task.packageName,
-                    sender = task.senderName
-                )
+            }
+
+            is FailoverOutcome.AllFailed -> {
+                val failProvider = backupEndpoint?.provider ?: primaryEndpoint.provider
+                val failModel = backupEndpoint?.modelId ?: primaryEndpoint.modelId
+                val fallbackNote = when (outcome.fallbackStatus) {
+                    FallbackStatus.SENT -> " (balasan cadangan terkirim)"
+                    FallbackStatus.RATE_LIMITED -> " (balasan cadangan dilewati: batas 30 mnt)"
+                    FallbackStatus.SEND_FAILED -> " (balasan cadangan gagal dikirim)"
+                }
                 finalizeTaskLog(
                     task = task,
                     status = LogStatus.FAILED,
-                    replyMessage = aiReply.replyText,
-                    providerName = aiReply.provider.shortName,
-                    modelId = aiReply.modelId,
-                    latencyMs = aiReply.latencyMs,
-                    reason = "Gagal mengirim balasan melalui PendingIntent RemoteInput."
+                    providerName = failProvider.shortName,
+                    modelId = failModel,
+                    reason = outcome.finalErrorSummary + fallbackNote
+                )
+                OwnerAlertNotifier.notifyAllFailed(
+                    context = appContext,
+                    senderName = task.senderName,
+                    errorSummary = outcome.finalErrorSummary,
+                    isKeyOrQuotaIssue = outcome.isKeyOrQuotaIssue
                 )
             }
-        }.onFailure { err ->
-            val errMsg = err.message ?: "Gagal menghubungi penyedia AI."
-            diagnosticsTracker.record(
-                DiagnosticStage.ERROR,
-                "Gagal AI: $errMsg",
-                packageName = task.packageName,
-                sender = task.senderName
-            )
-            finalizeTaskLog(
-                task = task,
-                status = LogStatus.FAILED,
-                providerName = settings.detectedProvider.shortName,
-                modelId = settings.selectedModel,
-                reason = errMsg
-            )
         }
     }
 
@@ -300,7 +401,7 @@ class AppContainer(context: Context) {
         }
     }
 
-    private fun sendRemoteInput(
+    internal fun sendRemoteInput(
         context: Context,
         action: Notification.Action,
         replyText: String

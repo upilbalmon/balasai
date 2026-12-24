@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.example.BuildConfig
 import com.example.model.AiProvider
 import com.example.model.AppSettings
+import com.example.model.OwnerHandoffDefaults
 import com.example.model.PromptPresets
 import com.example.model.ReplyLength
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +57,14 @@ class AppPreferencesRepository(
         val detected = SecureKeyStore.resolveProvider(apiKey)
         val savedModel = prefs.getString(KEY_SELECTED_MODEL, null).orEmpty()
         val effectiveModel = if (savedModel.isNotBlank()) savedModel else detected.defaultFastModel
+        val backupApiKey = SecureKeyStore.normalizeApiKey(secureKeyStore.getBackupApiKey())
+        val backupProvider = AiProviderDetector.detectProvider(backupApiKey)
+        val savedBackupModel = prefs.getString(KEY_BACKUP_MODEL, null).orEmpty()
+        val effectiveBackupModel = if (savedBackupModel.isNotBlank()) {
+            savedBackupModel
+        } else {
+            backupProvider.defaultFastModel
+        }
         val lengthName = prefs.getString(KEY_REPLY_LENGTH, ReplyLength.NORMAL.name)
         val replyLength = ReplyLength.entries.firstOrNull { it.name == lengthName } ?: ReplyLength.NORMAL
 
@@ -92,7 +101,26 @@ class AppPreferencesRepository(
             githubToken = secureKeyStore.getGitHubToken(),
             githubAutoIncludeNewFiles = prefs.getBoolean(KEY_GITHUB_AUTO_INCLUDE_NEW, true),
             githubSelectedPaths = prefs.getStringSet(KEY_GITHUB_SELECTED_PATHS, emptySet())?.toSet().orEmpty(),
-            githubHasSyncedOnce = prefs.getBoolean(KEY_GITHUB_HAS_SYNCED_ONCE, false)
+            githubHasSyncedOnce = prefs.getBoolean(KEY_GITHUB_HAS_SYNCED_ONCE, false),
+            backupApiKey = backupApiKey,
+            backupProvider = backupProvider,
+            backupModel = effectiveBackupModel,
+            ownerHandoffEnabled = prefs.getBoolean(KEY_OWNER_HANDOFF_ENABLED, false),
+            ownerHandoffPauseMinutes = prefs.getInt(
+                KEY_OWNER_HANDOFF_PAUSE_MINUTES,
+                OwnerHandoffDefaults.DEFAULT_PAUSE_MINUTES
+            ).let { stored ->
+                if (stored in OwnerHandoffDefaults.PAUSE_OPTIONS_MINUTES) stored
+                else OwnerHandoffDefaults.DEFAULT_PAUSE_MINUTES
+            },
+            ownerHandoffPhrases = prefs.getString(
+                KEY_OWNER_HANDOFF_PHRASES,
+                OwnerHandoffDefaults.DEFAULT_TRIGGER_PHRASES
+            ) ?: OwnerHandoffDefaults.DEFAULT_TRIGGER_PHRASES,
+            ownerHandoffReplyText = prefs.getString(
+                KEY_OWNER_HANDOFF_REPLY_TEXT,
+                OwnerHandoffDefaults.DEFAULT_REPLY_TEXT
+            )?.takeIf { it.isNotBlank() } ?: OwnerHandoffDefaults.DEFAULT_REPLY_TEXT
         )
     }
 
@@ -144,6 +172,40 @@ class AppPreferencesRepository(
             apiKey = "",
             detectedProvider = AiProvider.UNKNOWN,
             selectedModel = ""
+        )
+    }
+
+    fun saveBackupApiConfig(rawKey: String, modelId: String) {
+        val validation = SecureKeyStore.validateApiKeyFormat(rawKey)
+        if (validation !is ApiKeyValidationResult.Valid) {
+            return
+        }
+        val trimmedKey = validation.normalizedKey
+        val provider = AiProviderDetector.detectProvider(trimmedKey)
+        if (provider == AiProvider.UNKNOWN) {
+            return
+        }
+        val cleanModel = modelId.trim().ifBlank { provider.defaultFastModel }
+        secureKeyStore.saveBackupApiKey(trimmedKey)
+        prefs.edit()
+            .putString(KEY_BACKUP_MODEL, cleanModel)
+            .apply()
+        _settings.value = _settings.value.copy(
+            backupApiKey = trimmedKey,
+            backupProvider = provider,
+            backupModel = cleanModel
+        )
+    }
+
+    fun clearBackupApiKey() {
+        secureKeyStore.clearBackupApiKey()
+        prefs.edit()
+            .remove(KEY_BACKUP_MODEL)
+            .apply()
+        _settings.value = _settings.value.copy(
+            backupApiKey = "",
+            backupProvider = AiProvider.UNKNOWN,
+            backupModel = ""
         )
     }
 
@@ -258,6 +320,33 @@ class AppPreferencesRepository(
         _settings.value = _settings.value.copy(excludedContacts = raw.trim())
     }
 
+    fun setOwnerHandoffEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OWNER_HANDOFF_ENABLED, enabled).apply()
+        _settings.value = _settings.value.copy(ownerHandoffEnabled = enabled)
+    }
+
+    fun setOwnerHandoffPauseMinutes(minutes: Int) {
+        val valid = if (minutes in OwnerHandoffDefaults.PAUSE_OPTIONS_MINUTES) {
+            minutes
+        } else {
+            OwnerHandoffDefaults.DEFAULT_PAUSE_MINUTES
+        }
+        prefs.edit().putInt(KEY_OWNER_HANDOFF_PAUSE_MINUTES, valid).apply()
+        _settings.value = _settings.value.copy(ownerHandoffPauseMinutes = valid)
+    }
+
+    fun setOwnerHandoffPhrases(rawPhrases: String) {
+        val clean = rawPhrases.trim()
+        prefs.edit().putString(KEY_OWNER_HANDOFF_PHRASES, clean).apply()
+        _settings.value = _settings.value.copy(ownerHandoffPhrases = clean)
+    }
+
+    fun setOwnerHandoffReplyText(rawReply: String) {
+        val clean = rawReply.trim().ifBlank { OwnerHandoffDefaults.DEFAULT_REPLY_TEXT }
+        prefs.edit().putString(KEY_OWNER_HANDOFF_REPLY_TEXT, clean).apply()
+        _settings.value = _settings.value.copy(ownerHandoffReplyText = clean)
+    }
+
     fun setGitHubSourceEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_GITHUB_ENABLED, enabled).apply()
         _settings.value = _settings.value.copy(githubSourceEnabled = enabled)
@@ -317,6 +406,7 @@ class AppPreferencesRepository(
         private const val PREFS_NAME = "balasai_settings"
         private const val KEY_ENABLED = "auto_reply_enabled"
         private const val KEY_SELECTED_MODEL = "selected_model"
+        private const val KEY_BACKUP_MODEL = "backup_selected_model"
         private const val KEY_SYSTEM_PROMPT = "system_prompt"
         private const val KEY_CUSTOM_RULES_TEXT = "custom_rules_text"
         private const val KEY_CUSTOM_RULES_FILE_NAME = "custom_rules_file_name"
@@ -337,6 +427,10 @@ class AppPreferencesRepository(
         private const val KEY_GITHUB_AUTO_INCLUDE_NEW = "github_auto_include_new"
         private const val KEY_GITHUB_SELECTED_PATHS = "github_selected_paths"
         private const val KEY_GITHUB_HAS_SYNCED_ONCE = "github_has_synced_once"
+        private const val KEY_OWNER_HANDOFF_ENABLED = "owner_handoff_enabled"
+        private const val KEY_OWNER_HANDOFF_PAUSE_MINUTES = "owner_handoff_pause_minutes"
+        private const val KEY_OWNER_HANDOFF_PHRASES = "owner_handoff_phrases"
+        private const val KEY_OWNER_HANDOFF_REPLY_TEXT = "owner_handoff_reply_text"
 
         private fun readBuildConfigGeminiKey(): String = runCatching {
             val field = BuildConfig::class.java.getDeclaredField("GEMINI_API_KEY")

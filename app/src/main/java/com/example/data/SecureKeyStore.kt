@@ -78,6 +78,41 @@ class SecureKeyStore(context: Context) {
         clearSecret(KEY_API_CIPHERTEXT, KEY_API_FALLBACK, KEY_IS_ENCRYPTED)
     }
 
+    fun saveBackupApiKey(apiKey: String) {
+        saveSecret(
+            rawValue = normalizeApiKey(apiKey),
+            alias = KEY_BACKUP_ALIAS,
+            cipherKey = KEY_BACKUP_CIPHERTEXT,
+            fallbackKey = KEY_BACKUP_FALLBACK,
+            encryptedFlagKey = KEY_BACKUP_IS_ENCRYPTED
+        )
+    }
+
+    fun saveValidatedBackupApiKey(rawKey: String): ApiKeyValidationResult {
+        val result = validateApiKeyFormat(rawKey)
+        if (result is ApiKeyValidationResult.Valid) {
+            saveBackupApiKey(result.normalizedKey)
+        }
+        return result
+    }
+
+    fun getBackupApiKey(): String = normalizeApiKey(
+        getSecret(
+            alias = KEY_BACKUP_ALIAS,
+            cipherKey = KEY_BACKUP_CIPHERTEXT,
+            fallbackKey = KEY_BACKUP_FALLBACK,
+            encryptedFlagKey = KEY_BACKUP_IS_ENCRYPTED
+        )
+    )
+
+    fun hasBackupApiKey(): Boolean = getBackupApiKey().isNotEmpty()
+
+    fun getMaskedBackupApiKey(): String = maskApiKey(getBackupApiKey())
+
+    fun clearBackupApiKey() {
+        clearSecret(KEY_BACKUP_CIPHERTEXT, KEY_BACKUP_FALLBACK, KEY_BACKUP_IS_ENCRYPTED)
+    }
+
     fun saveGitHubToken(token: String) {
         saveSecret(
             rawValue = token,
@@ -207,11 +242,15 @@ class SecureKeyStore(context: Context) {
         const val FULL_MASK = "••••••••••••••••"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "balasai_api_key_master"
+        private const val KEY_BACKUP_ALIAS = "balasai_backup_api_key_master"
         private const val KEY_GITHUB_TOKEN_ALIAS = "balasai_github_token_master"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_API_CIPHERTEXT = "enc_api_key"
         private const val KEY_API_FALLBACK = "enc_api_key_fb"
         private const val KEY_IS_ENCRYPTED = "is_keystore_encrypted"
+        private const val KEY_BACKUP_CIPHERTEXT = "enc_backup_api_key"
+        private const val KEY_BACKUP_FALLBACK = "enc_backup_api_key_fb"
+        private const val KEY_BACKUP_IS_ENCRYPTED = "is_backup_keystore_encrypted"
         private const val KEY_GITHUB_CIPHERTEXT = "enc_github_token"
         private const val KEY_GITHUB_FALLBACK = "enc_github_token_fb"
         private const val KEY_GITHUB_IS_ENCRYPTED = "is_github_token_encrypted"

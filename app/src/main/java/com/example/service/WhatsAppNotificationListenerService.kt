@@ -142,6 +142,119 @@ class WhatsAppNotificationListenerService : NotificationListenerService() {
             FilterDecision.Allow -> Unit
         }
 
+        if (settings.ownerHandoffEnabled) {
+            val handoffKey = OwnerHandoffManager.buildSenderKey(pkg, extracted.senderName)
+            if (container.ownerHandoffManager.isPaused(handoffKey)) {
+                val remMin = container.ownerHandoffManager.remainingMinutes(handoffKey)
+                val reason = "Auto-reply dijeda (diserahkan ke owner, sisa $remMin mnt)"
+                diag.record(
+                    DiagnosticStage.FILTER_SKIP,
+                    "[OWNER_PAUSE] $reason",
+                    packageName = pkg,
+                    sender = extracted.senderName
+                )
+                serviceScope.launch {
+                    container.replyLogRepository.insert(
+                        ReplyLogEntity(
+                            packageName = pkg,
+                            appLabel = MessageFilterEngine.appLabelFor(pkg),
+                            senderName = extracted.senderName,
+                            incomingMessage = extracted.messageText,
+                            status = LogStatus.SKIPPED.name,
+                            reason = reason,
+                            providerName = settings.detectedProvider.shortName,
+                            modelId = settings.selectedModel
+                        )
+                    )
+                }
+                return
+            }
+
+            val matchedPhrase = OwnerHandoffManager.findMatchingPhrase(
+                messageText = extracted.messageText,
+                rawPhrases = settings.ownerHandoffPhrases
+            )
+            if (matchedPhrase != null) {
+                val pauseMinutes = settings.ownerHandoffPauseMinutes
+                val fixedReply = settings.ownerHandoffReplyText
+                container.ownerHandoffManager.pauseSender(handoffKey, pauseMinutes)
+
+                // Batalkan balasan pengirim ini yang masih ada di antrean
+                val queueKey = container.replyQueueScheduler.buildSenderKey(pkg, extracted.senderName)
+                val cancelled = container.replyQueueScheduler.cancel(queueKey)
+                if (cancelled != null && cancelled.logRowId > 0L) {
+                    serviceScope.launch {
+                        container.replyLogRepository.getById(cancelled.logRowId)?.let { existing ->
+                            container.replyLogRepository.update(
+                                existing.copy(
+                                    status = LogStatus.SKIPPED.name,
+                                    reason = "Dibatalkan karena pengirim diserahkan ke owner."
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val sent = if (replyAction != null) {
+                    container.sendRemoteInput(applicationContext, replyAction, fixedReply)
+                } else {
+                    false
+                }
+
+                if (sent) {
+                    container.filterEngine.recordReplySent(pkg, extracted.senderName, fixedReply)
+                    container.filterEngine.recordIncomingProcessed(
+                        pkg,
+                        extracted.senderName,
+                        extracted.messageText,
+                        extracted.messageTimestamp
+                    )
+                    diag.record(
+                        DiagnosticStage.SENT,
+                        "Serahkan ke owner (frasa: \"$matchedPhrase\", jeda $pauseMinutes mnt)",
+                        packageName = pkg,
+                        sender = extracted.senderName
+                    )
+                } else {
+                    diag.record(
+                        if (replyAction == null) DiagnosticStage.NO_ACTION else DiagnosticStage.ERROR,
+                        "Serahkan ke owner: balasan tetap gagal dikirim (frasa: \"$matchedPhrase\")",
+                        packageName = pkg,
+                        sender = extracted.senderName
+                    )
+                }
+
+                OwnerAlertNotifier.notifyOwnerHandoff(
+                    context = applicationContext,
+                    senderKey = handoffKey,
+                    senderName = extracted.senderName,
+                    incomingMessage = extracted.messageText,
+                    pauseMinutes = pauseMinutes
+                )
+
+                serviceScope.launch {
+                    container.replyLogRepository.insert(
+                        ReplyLogEntity(
+                            packageName = pkg,
+                            appLabel = MessageFilterEngine.appLabelFor(pkg),
+                            senderName = extracted.senderName,
+                            incomingMessage = extracted.messageText,
+                            replyMessage = if (sent) fixedReply else "",
+                            status = if (sent) LogStatus.SENT.name else LogStatus.FAILED.name,
+                            reason = if (sent) {
+                                "Serahkan ke owner (frasa: $matchedPhrase · jeda $pauseMinutes mnt)"
+                            } else {
+                                "Serahkan ke owner gagal kirim RemoteInput (frasa: $matchedPhrase)"
+                            },
+                            providerName = "Owner",
+                            modelId = "handoff"
+                        )
+                    )
+                }
+                return
+            }
+        }
+
         if (replyAction == null) {
             diag.record(
                 DiagnosticStage.NO_ACTION,

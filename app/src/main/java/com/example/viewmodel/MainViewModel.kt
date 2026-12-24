@@ -22,6 +22,7 @@ import com.example.service.DiagnosticCounters
 import com.example.service.DiagnosticEvent
 import com.example.service.MessageFilterEngine
 import com.example.service.PendingQueueItem
+import com.example.service.ReplyFailoverExecutor
 import com.example.service.WhatsAppNotificationListenerService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +65,12 @@ data class ModelFetchUiState(
     val models: List<AiModelOption> = emptyList(),
     val message: String? = null,
     val isError: Boolean = false
+)
+
+data class BackupKeyTestUiState(
+    val isTesting: Boolean = false,
+    val message: String? = null,
+    val isSuccess: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -125,6 +132,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _modelFetchState = MutableStateFlow(ModelFetchUiState())
     val modelFetchState: StateFlow<ModelFetchUiState> = _modelFetchState.asStateFlow()
+
+    private val _backupModelFetchState = MutableStateFlow(ModelFetchUiState())
+    val backupModelFetchState: StateFlow<ModelFetchUiState> = _backupModelFetchState.asStateFlow()
+
+    private val _backupTestState = MutableStateFlow(BackupKeyTestUiState())
+    val backupTestState: StateFlow<BackupKeyTestUiState> = _backupTestState.asStateFlow()
 
     private val _simulatorState = MutableStateFlow<SimulatorUiState>(SimulatorUiState.Idle)
     val simulatorState: StateFlow<SimulatorUiState> = _simulatorState.asStateFlow()
@@ -286,6 +299,121 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveBackupApiKeyAndModel(rawKey: String, modelId: String) {
+        val trimmedKey = rawKey.trim()
+        val detected = AiProviderDetector.detectProvider(trimmedKey)
+        if (trimmedKey.isEmpty()) {
+            clearBackupApiKey()
+            return
+        }
+        if (detected == AiProvider.UNKNOWN) {
+            _toastMessage.value = "Prefix API key cadangan belum dikenali."
+            return
+        }
+        val cleanModel = modelId.trim().ifBlank { detected.defaultFastModel }
+        if (!AiProviderDetector.isValidModelId(cleanModel)) {
+            _toastMessage.value = "Format ID model cadangan tidak valid."
+            return
+        }
+        prefsRepo.saveBackupApiConfig(trimmedKey, cleanModel)
+        _backupTestState.value = BackupKeyTestUiState()
+        _toastMessage.value = "Key cadangan tersimpan (${detected.displayName} · $cleanModel)"
+    }
+
+    fun clearBackupApiKey() {
+        prefsRepo.clearBackupApiKey()
+        _backupModelFetchState.value = ModelFetchUiState()
+        _backupTestState.value = BackupKeyTestUiState()
+        _toastMessage.value = "API key cadangan berhasil dihapus."
+    }
+
+    fun fetchBackupModels(rawKey: String) {
+        val provider = AiProviderDetector.detectProvider(rawKey)
+        if (provider == AiProvider.UNKNOWN) {
+            _backupModelFetchState.value = ModelFetchUiState(
+                provider = provider,
+                isLoading = false,
+                models = emptyList(),
+                message = "Masukkan API key cadangan dengan prefix valid (AIza…, AQ.…, sk-…, gsk_…, xai-…, sk-ant-…).",
+                isError = true
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _backupModelFetchState.value = ModelFetchUiState(provider = provider, isLoading = true)
+            val result = aiClient.fetchAvailableModels(rawKey, provider)
+            result.onSuccess { list ->
+                _backupModelFetchState.value = ModelFetchUiState(
+                    provider = provider,
+                    isLoading = false,
+                    models = list,
+                    message = "${list.size} model tersedia dari ${provider.displayName}",
+                    isError = false
+                )
+            }.onFailure { err ->
+                val safeMsg = ReplyFailoverExecutor.sanitizeErrorSummary(err.message, listOf(rawKey))
+                _backupModelFetchState.value = ModelFetchUiState(
+                    provider = provider,
+                    isLoading = false,
+                    models = AiProviderDetector.defaultModelsFor(provider),
+                    message = safeMsg,
+                    isError = true
+                )
+            }
+        }
+    }
+
+    fun testBackupApiKey(rawKey: String, modelId: String) {
+        val effectiveKey = rawKey.trim()
+        val provider = AiProviderDetector.detectProvider(effectiveKey)
+        val cleanModel = modelId.trim().ifBlank { provider.defaultFastModel }
+        if (effectiveKey.isEmpty() || provider == AiProvider.UNKNOWN) {
+            _backupTestState.value = BackupKeyTestUiState(
+                isTesting = false,
+                message = "Masukkan API key cadangan yang valid terlebih dahulu.",
+                isSuccess = false
+            )
+            return
+        }
+        if (!AiProviderDetector.isValidModelId(cleanModel)) {
+            _backupTestState.value = BackupKeyTestUiState(
+                isTesting = false,
+                message = "Format ID model cadangan tidak valid.",
+                isSuccess = false
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _backupTestState.value = BackupKeyTestUiState(isTesting = true)
+            val result = aiClient.generateReply(
+                rawApiKey = effectiveKey,
+                provider = provider,
+                modelId = cleanModel,
+                systemPrompt = "Balas singkat saja.",
+                senderName = "Tes",
+                incomingMessage = "Tes koneksi singkat. Balas dengan kata: OK",
+                replyLength = ReplyLength.SHORT,
+                systemPromptAlreadyComposed = true
+            )
+            result.onSuccess { res ->
+                _backupTestState.value = BackupKeyTestUiState(
+                    isTesting = false,
+                    message = "Berhasil terhubung ke ${res.provider.displayName} (${res.modelId}, ${res.latencyMs} ms).",
+                    isSuccess = true
+                )
+            }.onFailure { err ->
+                val safeMsg = ReplyFailoverExecutor.sanitizeErrorSummary(err.message, listOf(effectiveKey))
+                _backupTestState.value = BackupKeyTestUiState(
+                    isTesting = false,
+                    message = "Tes gagal: $safeMsg",
+                    isSuccess = false
+                )
+            }
+        }
+    }
+
     fun setSystemPrompt(prompt: String) {
         prefsRepo.setSystemPrompt(prompt)
         _toastMessage.value = "System prompt diperbarui."
@@ -421,6 +549,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setCooldownSeconds(seconds: Int) = prefsRepo.setCooldownSeconds(seconds)
     fun setReplyLength(length: ReplyLength) = prefsRepo.setReplyLength(length)
     fun setExcludedContacts(raw: String) = prefsRepo.setExcludedContacts(raw)
+
+    fun setOwnerHandoffEnabled(enabled: Boolean) {
+        prefsRepo.setOwnerHandoffEnabled(enabled)
+        if (!enabled) {
+            container.ownerHandoffManager.clearAllPauses()
+            container.diagnosticsTracker.record(
+                com.example.service.DiagnosticStage.FGS,
+                "Serahkan ke owner OFF: semua jeda owner aktif dihapus"
+            )
+            _toastMessage.value = "Serahkan ke owner dinonaktifkan. Semua jeda owner dihapus."
+        } else {
+            _toastMessage.value = "Serahkan ke owner diaktifkan."
+        }
+    }
+
+    fun setOwnerHandoffPauseMinutes(minutes: Int) {
+        prefsRepo.setOwnerHandoffPauseMinutes(minutes)
+    }
+
+    fun saveOwnerHandoffConfig(phrases: String, replyText: String) {
+        prefsRepo.setOwnerHandoffPhrases(phrases)
+        prefsRepo.setOwnerHandoffReplyText(replyText)
+        _toastMessage.value = "Pengaturan Serahkan ke owner disimpan."
+    }
 
     fun setLogFilter(filter: LogFilter) {
         _logFilter.value = filter

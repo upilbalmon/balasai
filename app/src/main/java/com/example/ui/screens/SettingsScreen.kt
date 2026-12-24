@@ -102,11 +102,14 @@ import com.example.model.GitHubSyncUiState
 import com.example.model.PromptPresets
 import com.example.model.ReplyLength
 import com.example.ui.components.BackgroundResilienceCard
+import com.example.ui.components.BackupApiKeyCard
 import com.example.ui.components.GitHubSourceCard
+import com.example.ui.components.OwnerHandoffCard
 import com.example.ui.components.SectionCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.providerAccentColor
+import com.example.viewmodel.BackupKeyTestUiState
 import com.example.viewmodel.ModelFetchUiState
 import kotlin.math.roundToInt
 
@@ -147,6 +150,15 @@ fun SettingsScreen(
     onSelectAllGitHubCategory: (GitHubSourceCategory, Boolean) -> Unit = { _, _ -> },
     onClearGitHubLocalData: () -> Unit = {},
     onDismissGitHubMessages: () -> Unit = {},
+    backupModelFetchState: ModelFetchUiState = ModelFetchUiState(),
+    backupTestState: BackupKeyTestUiState = BackupKeyTestUiState(),
+    onSaveBackupApiConfig: (apiKey: String, modelId: String) -> Unit = { _, _ -> },
+    onClearBackupApiKey: () -> Unit = {},
+    onFetchBackupModels: (apiKey: String) -> Unit = {},
+    onTestBackupApiKey: (apiKey: String, modelId: String) -> Unit = { _, _ -> },
+    onToggleOwnerHandoffEnabled: (Boolean) -> Unit = {},
+    onSelectOwnerHandoffPauseMinutes: (Int) -> Unit = {},
+    onSaveOwnerHandoffConfig: (phrases: String, replyText: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -656,6 +668,20 @@ fun SettingsScreen(
             }
         }
 
+        // Section 1b: Optional Backup API Key
+        item {
+            BackupApiKeyCard(
+                settings = settings,
+                modelFetchState = backupModelFetchState,
+                testState = backupTestState,
+                isKeystoreEncrypted = isKeystoreEncrypted,
+                onSaveBackupConfig = onSaveBackupApiConfig,
+                onClearBackupKey = onClearBackupApiKey,
+                onFetchBackupModels = onFetchBackupModels,
+                onTestBackupKey = onTestBackupApiKey
+            )
+        }
+
         // Section 2: System Prompt
         item {
             SectionCard {
@@ -1002,6 +1028,16 @@ fun SettingsScreen(
                 onSelectAllCategory = onSelectAllGitHubCategory,
                 onClearLocalData = onClearGitHubLocalData,
                 onDismissMessages = onDismissGitHubMessages
+            )
+        }
+
+        // Section 3c: Serahkan ke owner
+        item {
+            OwnerHandoffCard(
+                settings = settings,
+                onToggleEnabled = onToggleOwnerHandoffEnabled,
+                onSelectPauseMinutes = onSelectOwnerHandoffPauseMinutes,
+                onSaveConfig = onSaveOwnerHandoffConfig
             )
         }
 

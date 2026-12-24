@@ -132,6 +132,8 @@ private fun BalasAiApp(viewModel: MainViewModel) {
     val logFilter by viewModel.logFilter.collectAsStateWithLifecycle()
     val logSearchQuery by viewModel.logSearchQuery.collectAsStateWithLifecycle()
     val modelFetchState by viewModel.modelFetchState.collectAsStateWithLifecycle()
+    val backupModelFetchState by viewModel.backupModelFetchState.collectAsStateWithLifecycle()
+    val backupTestState by viewModel.backupTestState.collectAsStateWithLifecycle()
     val rulesError by viewModel.rulesError.collectAsStateWithLifecycle()
     val githubManifest by viewModel.githubManifest.collectAsStateWithLifecycle()
     val githubSyncState by viewModel.githubSyncState.collectAsStateWithLifecycle()
@@ -384,7 +386,16 @@ private fun BalasAiApp(viewModel: MainViewModel) {
                                     onToggleGitHubFileSelection = viewModel::toggleGitHubFileSelection,
                                     onSelectAllGitHubCategory = viewModel::selectAllGitHubCategory,
                                     onClearGitHubLocalData = viewModel::clearGitHubLocalData,
-                                    onDismissGitHubMessages = viewModel::dismissGitHubMessages
+                                    onDismissGitHubMessages = viewModel::dismissGitHubMessages,
+                                    backupModelFetchState = backupModelFetchState,
+                                    backupTestState = backupTestState,
+                                    onSaveBackupApiConfig = viewModel::saveBackupApiKeyAndModel,
+                                    onClearBackupApiKey = viewModel::clearBackupApiKey,
+                                    onFetchBackupModels = viewModel::fetchBackupModels,
+                                    onTestBackupApiKey = viewModel::testBackupApiKey,
+                                    onToggleOwnerHandoffEnabled = viewModel::setOwnerHandoffEnabled,
+                                    onSelectOwnerHandoffPauseMinutes = viewModel::setOwnerHandoffPauseMinutes,
+                                    onSaveOwnerHandoffConfig = viewModel::saveOwnerHandoffConfig
                                 )
                             }
                         }

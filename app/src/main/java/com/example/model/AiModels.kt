@@ -142,16 +142,37 @@ data class AppSettings(
     val githubToken: String = "",
     val githubAutoIncludeNewFiles: Boolean = true,
     val githubSelectedPaths: Set<String> = emptySet(),
-    val githubHasSyncedOnce: Boolean = false
+    val githubHasSyncedOnce: Boolean = false,
+    val backupApiKey: String = "",
+    val backupProvider: AiProvider = AiProvider.UNKNOWN,
+    val backupModel: String = "",
+    val ownerHandoffEnabled: Boolean = false,
+    val ownerHandoffPauseMinutes: Int = OwnerHandoffDefaults.DEFAULT_PAUSE_MINUTES,
+    val ownerHandoffPhrases: String = OwnerHandoffDefaults.DEFAULT_TRIGGER_PHRASES,
+    val ownerHandoffReplyText: String = OwnerHandoffDefaults.DEFAULT_REPLY_TEXT
 ) {
     val isConfigured: Boolean
         get() = apiKey.isNotBlank() &&
             detectedProvider != AiProvider.UNKNOWN &&
             selectedModel.isNotBlank()
 
+    val hasBackupConfigured: Boolean
+        get() = backupApiKey.isNotBlank() &&
+            backupProvider != AiProvider.UNKNOWN &&
+            backupModel.isNotBlank()
+
     val hasActiveFileRules: Boolean
         get() = customRulesFileEnabled && customRulesFileContent.isNotBlank()
 
     val hasActiveTextRules: Boolean
         get() = customRulesText.isNotBlank()
+}
+
+object OwnerHandoffDefaults {
+    const val DEFAULT_PAUSE_MINUTES = 120
+    val PAUSE_OPTIONS_MINUTES: List<Int> = listOf(30, 60, 120, 360)
+    const val DEFAULT_TRIGGER_PHRASES =
+        "anak buah, anake sampean, sampean, owner, mpun dibeto, sudah saya bawa, sudah diantar"
+    const val DEFAULT_REPLY_TEXT =
+        "Nggih Kak, pesannya kami teruskan ke owner, nanti dikonfirmasi langsung."
 }
